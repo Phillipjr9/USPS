@@ -6,14 +6,15 @@ import { toClientHold } from "../holds/index.js";
 
 /**
  * Public tracking lookup. Returns the stored shipment (if one was created in
- * the admin dashboard) and any active hold on it. The client falls back to its
- * local generator when nothing is stored for this number.
+ * the admin dashboard) and any active hold on it. Unknown numbers return 404.
  */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "GET") {
     res.status(405).json({ error: "Method not allowed." });
     return;
   }
+
+  res.setHeader("Cache-Control", "no-store");
 
   try {
     await ensureSchema();
@@ -29,6 +30,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         limit 1`,
       [key]
     );
+
+    if (!shipments[0]) {
+      return void res.status(404).json({ error: "Tracking number not found. Check the number and try again. This site only tracks shipments recorded here." });
+    }
 
     const holds = await query<{
       id: string;

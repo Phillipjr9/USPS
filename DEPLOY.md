@@ -36,40 +36,70 @@ vercel --prod
 ## 3. Tables are created automatically
 
 There is no migration step. The first request to any `/api` route runs
-`CREATE TABLE IF NOT EXISTS` for `users`, `sessions`, `shipments` and `holds`.
+`CREATE TABLE IF NOT EXISTS` for `users`, `sessions`, `shipments` and `holds`, plus shared `auth_rate_limits` counters.
 Schema source of truth: `api/_db.ts`.
 
 To inspect or reset it, run those statements in the Neon SQL editor.
 
-## 4. The administrator account
+## 4. Administrator setup and password rotation
 
-The first request to any `/api` route creates a built-in administrator:
-
-```
-email:    admin@usps.com
-password: Olami6525$
-```
-
-Sign in at `/#/login`, then open `/#/admin/dashboard`. Every account registered
-afterwards is a customer.
-
-The account is only created when that email is absent — an existing account is
-never overwritten, so changing the password survives redeploys.
-
-Override the credentials with environment variables instead of editing code:
+**There are no built-in administrator credentials.** For a fresh database, set
+both of these server-only environment variables before the first API request:
 
 ```
 ADMIN_EMAIL=you@example.com
-ADMIN_PASSWORD=some-strong-password
+ADMIN_PASSWORD=<a unique password of 12–128 characters>
 ```
 
-Set them **before** the first request. If the account already exists with the
-default password, change `ADMIN_PASSWORD` alone won't update it — delete the row
-in Neon (or change the email) and redeploy.
+Use Vercel's encrypted/sensitive variables. Never prefix these with `VITE_` or
+commit their values. Bootstrap only inserts an account when its email is absent;
+it never resets passwords or promotes an existing customer. Public registration
+always creates a customer, including when there are no administrators.
 
-> ⚠️ The default password is written in `api/_db.ts`, so it is visible to anyone
-> with access to this repo. Rotate it via `ADMIN_PASSWORD` before sharing the
-> deployment URL widely.
+Sign in at `/#/login`, then open `/#/admin/dashboard`.
+
+### Existing deployments using the former default account
+
+Deploying this update **does not change or disable existing accounts**. Once the
+update is live:
+
+1. Sign in with your existing credentials.
+2. Open `/#/account` → **Account Security**.
+3. Enter your current password and a unique new password (12–128 characters).
+4. All sessions for the account, including the current one, are revoked atomically.
+   Sign in again with the new password.
+5. Remove `ADMIN_PASSWORD` from deployment environments after successful setup.
+   Leave it unset to prevent automatic re-creation of a deleted bootstrap account.
+
+Changing `ADMIN_PASSWORD` alone does not rotate an existing account. Do not delete
+the administrator row as a rotation method: that deletes its sessions and can
+break access. Lost-password recovery and two-factor authentication are not yet
+implemented; the Account Security form requires a signed-in session and the
+current password.
+
+### Login protection
+
+Login and password-change requests are limited to **10 attempts per account per
+15-minute fixed window**, with **60 attempts per source IP** for each operation.
+Registration uses the same limits in its own scope. All attempts count, including
+successful ones. A rejected request returns HTTP 429 and `Retry-After` in seconds.
+Counters live in Postgres, so they work across serverless instances. Expired keys
+are cleaned on cold initialization; active keys reset after expiry. Keys contain
+SHA-256 digests instead of raw emails/IPs (these are not anonymization).
+
+### Database compatibility check
+
+This backend uses Neon's HTTP driver, not Supabase Auth or Supabase's database
+client. The connection URL must point to **Neon Postgres**. A generic Postgres or
+Supabase URL is not a drop-in replacement: migrate the backend driver first if
+you change providers. Do not point this driver at a Supabase project simply
+because both providers run Postgres.
+
+After deployment, request `/api/auth/session`. An HTTP 200 with `{"user":null}`
+when signed out verifies API/database initialization (including schema creation).
+Then verify sign-in and a known stored tracking number. Environment-variable
+names alone do not prove live connectivity. Use a separate database for previews
+so tests cannot mutate production data.
 
 ## Local development
 
@@ -96,11 +126,27 @@ rule shadows the `/api` functions.
   only protection.
 - Set `NODE_ENV=production` (Vercel does this) so session cookies get `Secure`.
 
-## Still simulated
+## Public tracking
 
-Tracking scans for numbers that have no stored shipment are generated on the
-client. Real shipments created in the admin dashboard are stored in Postgres and
-resolve through `/api/track/:number`.
+Only shipments recorded in this application's database resolve publicly. Unknown
+numbers return HTTP 404 and a clear not-found message, both on the home-page
+tracker and `/#/track`. Database/network errors stay errors; they never become
+simulated scans. Shipments without a recorded ETA display “Delivery estimate not
+available.” This is not an integration with the official USPS tracking API.
+
+Sample number tables illustrate formats only; they are not live shipments.
+Other service flows (including notification signup and lost-password recovery)
+still need real backend integrations before they can be offered as live services.
+
+## Validation
+
+```bash
+npm ci
+npm test               # isolated Postgres-compatible database; no live writes
+npm run typecheck
+npm run check:links
+npm run build
+```
 
 ## Note for maintainers
 

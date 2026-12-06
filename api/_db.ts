@@ -46,7 +46,7 @@ export async function query<T = Record<string, unknown>>(
   return rows as T[];
 }
 
-const SCHEMA = `
+export const SCHEMA = `
 create table if not exists users (
   id uuid primary key default gen_random_uuid(),
   email text not null unique,
@@ -97,20 +97,21 @@ create index if not exists holds_tracking_idx on holds(tracking);
 -- Delivery estimate. Added after the table shipped, so it has to be an
 -- idempotent alter rather than part of the create above.
 alter table shipments add column if not exists eta timestamptz;
+
+-- Shared by all serverless instances. Keys are SHA-256 digests, not emails/IPs.
+create table if not exists auth_rate_limits (
+  key text primary key,
+  attempts integer not null,
+  expires_at timestamptz not null
+);
+create index if not exists auth_rate_limits_expiry_idx on auth_rate_limits(expires_at);
 `;
 
 
 /* ---------------- bootstrap administrator ---------------- */
 
-/**
- * Credentials for the built-in administrator.
- *
- * Override with ADMIN_EMAIL / ADMIN_PASSWORD in the Vercel project. The
- * defaults exist so a fresh deployment has a working admin without any setup.
- */
-export const BOOTSTRAP_EMAIL = (process.env.ADMIN_EMAIL ?? "admin@usps.com").trim().toLowerCase();
-export const BOOTSTRAP_PASSWORD = process.env.ADMIN_PASSWORD ?? "Olami6525$";
-
+/** Bootstrap is opt-in. Existing accounts are never reset during deployment. */
+export const BOOTSTRAP_EMAIL = (process.env.ADMIN_EMAIL ?? "").trim().toLowerCase();
 type Runner = (text: string, params?: unknown[]) => Promise<unknown[]>;
 
 /**
@@ -121,16 +122,22 @@ type Runner = (text: string, params?: unknown[]) => Promise<unknown[]>;
 export async function ensureBootstrapAdmin(
   run: Runner
 ): Promise<{ created: boolean; email: string }> {
-  const existing = await run(`select id from users where email = $1 limit 1`, [BOOTSTRAP_EMAIL]);
-  if (existing.length > 0) return { created: false, email: BOOTSTRAP_EMAIL };
+  const email = (process.env.ADMIN_EMAIL ?? "").trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD ?? "";
+  if (!email || !password) return { created: false, email };
+  const existing = await run(`select id from users where email = $1 limit 1`, [email]);
+  if (existing.length > 0) return { created: false, email };
 
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 12 || password.length > 128) {
+    throw new Error("Admin bootstrap requires a valid email and a 12–128 character password.");
+  }
   await run(
     `insert into users (email, first_name, last_name, phone, password_hash, role)
      values ($1, $2, $3, $4, $5, 'admin')
      on conflict (email) do nothing`,
-    [BOOTSTRAP_EMAIL, "USPS", "Administrator", "", hashPassword(BOOTSTRAP_PASSWORD)]
+    [email, "Site", "Administrator", "", hashPassword(password)]
   );
-  return { created: true, email: BOOTSTRAP_EMAIL };
+  return { created: true, email };
 }
 
 let schemaReady: Promise<void> | null = null;
@@ -145,6 +152,7 @@ export function ensureSchema(): Promise<void> {
       for (const statement of SCHEMA.split(";").map((s) => s.trim()).filter(Boolean)) {
         await run(statement);
       }
+      await run(`delete from auth_rate_limits where expires_at <= now()`);
       await ensureBootstrapAdmin(run);
     })().catch((err) => {
       // Let the next request retry instead of caching a failure forever.

@@ -52,6 +52,12 @@ export default function LoginPage() {
               </div>
             )}
 
+            {(location.state as { passwordChanged?: boolean } | null)?.passwordChanged && (
+              <p role="status" className="mb-5 rounded-lg bg-green-50 p-3 text-sm text-green-900">
+                Password changed. All devices have been signed out. Sign in with your new password.
+              </p>
+            )}
+
             {error && (
               <div role="alert" className="mb-5 flex items-start gap-2.5 bg-red-50 border border-red-200 rounded-lg p-3">
                 <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />

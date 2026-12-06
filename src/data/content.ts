@@ -405,12 +405,7 @@ export function trackingFromShipment(s: ShipmentRecord) {
     // The date quoted when the label was issued.
     eta = formatEtaLong(s.eta);
   } else {
-    const expected = new Date(Math.max(s.createdAt + 3 * 86400000, Date.now() + 86400000));
-    eta = expected.toLocaleDateString("en-US", {
-      weekday: "long",
-      month: "long",
-      day: "numeric",
-    });
+    eta = "Delivery estimate not available";
   }
 
   return {

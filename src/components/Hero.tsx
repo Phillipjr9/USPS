@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight, ChevronDown, CheckCircle2, Circle, Package, Search, Loader2, ArrowRight, AlertTriangle, AlertCircle, ShieldAlert, RefreshCw } from "lucide-react";
-import { IMAGES, ICONS, mockTracking, calcPostage, zipLookup, POST_OFFICES } from "../data/content";
+import { IMAGES, ICONS, calcPostage, zipLookup, POST_OFFICES } from "../data/content";
 import { formatHoldDate } from "../data/holds";
 import { inspectTracking, SAMPLE_NUMBER_TABLE } from "../data/tracking";
-import { lookupTracking } from "../lib/trackingLookup";
+import { lookupTracking, type TrackingResult } from "../lib/trackingLookup";
 import { errorMessage } from "../lib/api";
 
 type Tab = "track" | "zip" | "calc" | "pickup" | "locations";
@@ -288,7 +288,7 @@ function TrackingFormatGuide() {
 export function TrackPanel() {
   const [num, setNum] = useState("");
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<ReturnType<typeof mockTracking> | null>(null);
+  const [result, setResult] = useState<TrackingResult | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
 
   const submit = async (e?: React.FormEvent, preset?: string) => {
