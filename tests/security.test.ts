@@ -21,7 +21,7 @@ import login from "../server/auth/login.js";
 import register from "../server/auth/register.js";
 import profile from "../server/profile.js";
 import tracking from "../server/track/[tracking].js";
-import apiHandler from "../api/[...path].ts";
+import apiHandler from "../api/index.ts";
 import holdHandler from "../server/holds/index.js";
 import releaseHandler from "../server/holds/[id].js";
 import shipmentList from "../server/shipments/index.js";

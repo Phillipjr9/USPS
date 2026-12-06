@@ -37,11 +37,11 @@ export default function ProtectedRoute({
     return (
       <div className="mx-auto max-w-3xl px-4 py-16">
         <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6">
-          <h1 className="text-lg font-black text-red-900">The database isn't reachable</h1>
+          <h1 className="text-lg font-black text-red-900">The service isn't reachable</h1>
           <p className="mt-2 text-[13.5px] text-red-800">{dbError}</p>
           <p className="mt-3 text-[12.5px] text-red-700">
-            On Vercel, connect the Neon database to this project so <code>DATABASE_URL</code> is
-            available, then redeploy.
+            Please try again shortly. If the problem continues, an administrator should check
+            the API deployment, routing, and database connection.
           </p>
         </div>
       </div>

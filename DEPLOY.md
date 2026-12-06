@@ -1,7 +1,7 @@
 # Deploying to Vercel
 
 The app is a static Vite SPA plus **one** Vercel serverless function at
-`api/[...path].ts` that talks to Neon Postgres. `server/router.ts` dispatches
+`api/index.ts` that talks to Neon Postgres. `server/router.ts` dispatches
 requests to the existing handlers in `server/`.
 
 ## 1. Connect the database
@@ -223,8 +223,8 @@ npm run build
 ## Hobby-plan function packaging
 
 Vercel Hobby permits at most 12 functions per deployment. Previously there were
-13 endpoint files under `api/`. The app now deploys a single catch-all function,
-`api/[...path].ts`, which imports `server/router.ts`. The existing URLs, methods,
+13 endpoint files under `api/`. The app now deploys a single function,
+`api/index.ts`, which imports `server/router.ts`. The existing URLs, methods,
 query parameters, cookies, authentication checks, and response shapes stay the
 same. Dynamic shipment, hold and tracking identifiers are extracted from the
 URL path; query parameters cannot override them.
@@ -234,7 +234,12 @@ Adding a new endpoint means adding a handler in `server/` and registering its
 route in `server/router.ts`, not creating another function. The build runs
 `npm run check:functions` and fails if `api/` contains anything except the single
 entry point. Do not add a catch-all SPA rewrite: HashRouter does not need one.
-The catch-all function handles API subpaths; `/api` itself is not a service
+An explicit `/api/:path*` → `/api` rewrite sends every API URL to that function
+while preserving the original request pathname for dispatch. The packaging
+guard also requires this rewrite; a dynamic-looking filename alone is not
+sufficient for nested URLs in this Vite deployment. No database credentials
+belong in browser code. Neon provides `DATABASE_URL` to the server function.
+The router handles API subpaths; `/api` itself is not a service
 endpoint.
 
 ## Note for maintainers

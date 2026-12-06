@@ -19,7 +19,7 @@ vi.mock("../server/shipments/index.js", () => ({ default: routes.shipments }));
 vi.mock("../server/shipments/[tracking].js", () => ({ default: routes.shipment }));
 vi.mock("../server/track/[tracking].js", () => ({ default: routes.track }));
 
-import handler from "../api/[...path].ts";
+import handler from "../api/index.ts";
 afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); });
 
 function request(url: string, method = "GET", query: Record<string, string | string[]> = {}) {
