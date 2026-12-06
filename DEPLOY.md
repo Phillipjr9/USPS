@@ -138,6 +138,22 @@ Sample number tables illustrate formats only; they are not live shipments.
 Other service flows (including notification signup and lost-password recovery)
 still need real backend integrations before they can be offered as live services.
 
+## Admin sample shipment generator
+
+In `/#/admin/dashboard` → **Create a Shipment**, select a service and click
+**Generate full details**. It populates sender/recipient names, companies,
+fictional street addresses with matched city/state/ZIP tuples, package weight,
+and a service-compatible tracking number. Existing price/ETA previews recalculate.
+First-Class samples stay within the form's 0.8 lb limit.
+
+Generating is local and does not save or purchase anything. Replacing entered
+details requires confirmation. Review/edit the form, then choose **Create
+Shipment** explicitly to save. Names and companies carry a `TEST` marker that is
+stored with the record. Saved samples become findable on the site's tracker;
+they are not real carrier shipments, verified addresses, or postage labels.
+Only fields supported by the existing form are generated; dimensions, contents,
+and declared value are not currently stored by this form.
+
 ## Validation
 
 ```bash

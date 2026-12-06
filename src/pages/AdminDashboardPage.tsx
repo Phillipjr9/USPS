@@ -24,11 +24,13 @@ import {
   Users,
   Trash2,
   SlidersHorizontal,
+  Shuffle,
 } from "lucide-react";
 import PageHeader from "../components/PageHeader";
 import AdminCustomersTab from "../components/AdminCustomersTab";
 import { calcPostage } from "../data/content";
 import { formatTrackingNumber, generateTrackingNumber, inspectTracking } from "../data/tracking";
+import { generateSampleShipment } from "../data/sampleShipment";
 import AddressAutocomplete from "../components/AddressAutocomplete";
 import { LOCATIONS } from "../data/locations";
 import { expectedDelivery, formatEta, transitWindow } from "../data/eta";
@@ -164,6 +166,7 @@ export default function AdminDashboardPage() {
   const [service, setService] = useState<string>(SERVICES[2].name);
   const [errors, setErrors] = useState<FormErrors>({});
   const [created, setCreated] = useState<Shipment | null>(null);
+  const [sampleGenerated, setSampleGenerated] = useState(false);
   /**
    * The number is issued up front: the label is decided before the shipment
    * exists, and this exact value is what gets stored.
@@ -173,6 +176,29 @@ export default function AdminDashboardPage() {
   const chooseService = (name: string) => {
     setService(name);
     setTrackingPreview(generateTrackingNumber(name));
+  };
+  const generateDetails = () => {
+    const hasDetails = [fromName, fromCompany, fromAddr, fromCity, fromState, fromZip,
+      toName, toCompany, toAddr, toCity, toState, toZip].some((value) => value.trim()) || weight !== "1";
+    if (hasDetails && !window.confirm("Replace the current sender, recipient, weight and tracking number with fictional test details?")) return;
+    const sample = generateSampleShipment(service);
+    setFromName(sample.from.name);
+    setFromCompany(sample.from.company);
+    setFromAddr(sample.from.street);
+    setFromCity(sample.from.city);
+    setFromState(sample.from.state);
+    setFromZip(sample.from.zip);
+    setToName(sample.to.name);
+    setToCompany(sample.to.company);
+    setToAddr(sample.to.street);
+    setToCity(sample.to.city);
+    setToState(sample.to.state);
+    setToZip(sample.to.zip);
+    setWeight(String(sample.weightLbs));
+    setTrackingPreview(sample.tracking);
+    setErrors({});
+    setActionError(null);
+    setSampleGenerated(true);
   };
   const etaPreview = useMemo(() => expectedDelivery(service), [service, trackingPreview]);
 
@@ -327,6 +353,8 @@ export default function AdminDashboardPage() {
     setWeight("1");
     setService(SERVICES[2].name);
     setErrors({});
+    setSampleGenerated(false);
+    setTrackingPreview(generateTrackingNumber(SERVICES[2].name));
     setCreated(null);
   };
 
@@ -649,6 +677,29 @@ export default function AdminDashboardPage() {
                     <Package className="h-5 w-5 text-usps-blue" /> Create a Shipment
                   </h3>
 
+                  <div className="rounded-xl border border-dashed border-usps-blue/30 bg-usps-light p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="max-w-md">
+                        <p className="text-sm font-bold text-usps-darker">Need a full test shipment?</p>
+                        <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                          Fill sender, recipient, companies, addresses, weight and tracking in one click.
+                          Your selected service is kept; price and estimated delivery update automatically.
+                        </p>
+                      </div>
+                      <button type="button" onClick={generateDetails}
+                        className="inline-flex items-center gap-2 rounded-lg bg-usps-blue px-4 py-3 text-sm font-bold text-white hover:bg-usps-dark">
+                        <Shuffle className="h-4 w-4" /> Generate full details
+                      </button>
+                    </div>
+                    <p className="mt-3 text-xs text-slate-600">Fictional test data only. No postage is purchased and nothing is saved until you select Create Shipment.</p>
+                    {sampleGenerated && (
+                      <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                        Test details generated — review and edit below. These are not verified delivery addresses or carrier-issued tracking numbers.
+                        Saving will add this test shipment to your database and make it findable on this site's tracker.
+                      </p>
+                    )}
+                  </div>
+
                   {/* From */}
                   <div>
                     <p className="text-sm font-bold text-usps-darker mb-3 flex items-center gap-2"><MapPin className="h-4 w-4 text-usps-blue" /> Sender Address</p>
@@ -686,13 +737,13 @@ export default function AdminDashboardPage() {
 
                     <div className="grid md:grid-cols-2 gap-4">
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Full Name *</label>
-                        <input value={fromName} onChange={(e) => setFromName(e.target.value)} placeholder="John Smith" className={`mt-1 ${inputCls(errors.fromName)}`} />
+                        <label htmlFor="from-name" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Full Name *</label>
+                        <input id="from-name" value={fromName} onChange={(e) => setFromName(e.target.value)} placeholder="John Smith" className={`mt-1 ${inputCls(errors.fromName)}`} />
                         {errors.fromName && <p className="text-xs text-red-600 mt-1">{errors.fromName}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Company (optional)</label>
-                        <input value={fromCompany} onChange={(e) => setFromCompany(e.target.value)} placeholder="Company name (optional)" className="mt-1 w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors" />
+                        <label htmlFor="from-company" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Company (optional)</label>
+                        <input id="from-company" value={fromCompany} onChange={(e) => setFromCompany(e.target.value)} placeholder="Company name (optional)" className="mt-1 w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors" />
                       </div>
                     </div>
                     <div className="mt-4">
@@ -713,18 +764,18 @@ export default function AdminDashboardPage() {
                     </div>
                     <div className="grid md:grid-cols-3 gap-4 mt-4">
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">City *</label>
-                        <input value={fromCity} onChange={(e) => setFromCity(e.target.value)} placeholder="New York" className={`mt-1 ${inputCls(errors.fromCity)}`} />
+                        <label htmlFor="from-city" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">City *</label>
+                        <input id="from-city" value={fromCity} onChange={(e) => setFromCity(e.target.value)} placeholder="New York" className={`mt-1 ${inputCls(errors.fromCity)}`} />
                         {errors.fromCity && <p className="text-xs text-red-600 mt-1">{errors.fromCity}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">State *</label>
-                        <input value={fromState} onChange={(e) => setFromState(e.target.value)} placeholder="NY" maxLength={2} className={`mt-1 ${inputCls(errors.fromState)} uppercase`} />
+                        <label htmlFor="from-state" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">State *</label>
+                        <input id="from-state" value={fromState} onChange={(e) => setFromState(e.target.value)} placeholder="NY" maxLength={2} className={`mt-1 ${inputCls(errors.fromState)} uppercase`} />
                         {errors.fromState && <p className="text-xs text-red-600 mt-1">{errors.fromState}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">ZIP Code *</label>
-                        <input value={fromZip} onChange={(e) => setFromZip(e.target.value.replace(/\D/g, "").slice(0, 5))} onBlur={() => void fillCityStateFromZip(fromZip, setFromCity, setFromState)} placeholder="10001" inputMode="numeric" className={`mt-1 ${inputCls(errors.fromZip)} font-mono`} />
+                        <label htmlFor="from-zip" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">ZIP Code *</label>
+                        <input id="from-zip" value={fromZip} onChange={(e) => setFromZip(e.target.value.replace(/\D/g, "").slice(0, 5))} onBlur={() => void fillCityStateFromZip(fromZip, setFromCity, setFromState)} placeholder="10001" inputMode="numeric" className={`mt-1 ${inputCls(errors.fromZip)} font-mono`} />
                         {errors.fromZip && <p className="text-xs text-red-600 mt-1">{errors.fromZip}</p>}
                       </div>
                     </div>
@@ -735,13 +786,13 @@ export default function AdminDashboardPage() {
                     <p className="text-sm font-bold text-usps-darker mb-3 flex items-center gap-2"><MapPin className="h-4 w-4 text-usps-red" /> Recipient Address</p>
                     <div className="grid md:grid-cols-2 gap-4">
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Full Name *</label>
-                        <input value={toName} onChange={(e) => setToName(e.target.value)} placeholder="Jane Doe" className={`mt-1 ${inputCls(errors.toName)}`} />
+                        <label htmlFor="to-name" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Full Name *</label>
+                        <input id="to-name" value={toName} onChange={(e) => setToName(e.target.value)} placeholder="Jane Doe" className={`mt-1 ${inputCls(errors.toName)}`} />
                         {errors.toName && <p className="text-xs text-red-600 mt-1">{errors.toName}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Company (optional)</label>
-                        <input value={toCompany} onChange={(e) => setToCompany(e.target.value)} placeholder="Company name (optional)" className="mt-1 w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors" />
+                        <label htmlFor="to-company" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Company (optional)</label>
+                        <input id="to-company" value={toCompany} onChange={(e) => setToCompany(e.target.value)} placeholder="Company name (optional)" className="mt-1 w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors" />
                       </div>
                     </div>
                     <div className="mt-4">
@@ -763,18 +814,18 @@ export default function AdminDashboardPage() {
                     </div>
                     <div className="grid md:grid-cols-3 gap-4 mt-4">
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">City *</label>
-                        <input value={toCity} onChange={(e) => setToCity(e.target.value)} placeholder="Los Angeles" className={`mt-1 ${inputCls(errors.toCity)}`} />
+                        <label htmlFor="to-city" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">City *</label>
+                        <input id="to-city" value={toCity} onChange={(e) => setToCity(e.target.value)} placeholder="Los Angeles" className={`mt-1 ${inputCls(errors.toCity)}`} />
                         {errors.toCity && <p className="text-xs text-red-600 mt-1">{errors.toCity}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">State *</label>
-                        <input value={toState} onChange={(e) => setToState(e.target.value)} placeholder="CA" maxLength={2} className={`mt-1 ${inputCls(errors.toState)} uppercase`} />
+                        <label htmlFor="to-state" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">State *</label>
+                        <input id="to-state" value={toState} onChange={(e) => setToState(e.target.value)} placeholder="CA" maxLength={2} className={`mt-1 ${inputCls(errors.toState)} uppercase`} />
                         {errors.toState && <p className="text-xs text-red-600 mt-1">{errors.toState}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">ZIP Code *</label>
-                        <input value={toZip} onChange={(e) => setToZip(e.target.value.replace(/\D/g, "").slice(0, 5))} onBlur={() => void fillCityStateFromZip(toZip, setToCity, setToState)} placeholder="90210" inputMode="numeric" className={`mt-1 ${inputCls(errors.toZip)} font-mono`} />
+                        <label htmlFor="to-zip" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">ZIP Code *</label>
+                        <input id="to-zip" value={toZip} onChange={(e) => setToZip(e.target.value.replace(/\D/g, "").slice(0, 5))} onBlur={() => void fillCityStateFromZip(toZip, setToCity, setToState)} placeholder="90210" inputMode="numeric" className={`mt-1 ${inputCls(errors.toZip)} font-mono`} />
                         {errors.toZip && <p className="text-xs text-red-600 mt-1">{errors.toZip}</p>}
                       </div>
                     </div>
@@ -785,14 +836,14 @@ export default function AdminDashboardPage() {
                     <p className="text-sm font-bold text-usps-darker mb-3 flex items-center gap-2"><Truck className="h-4 w-4 text-usps-blue" /> Package & Service</p>
                     <div className="grid md:grid-cols-2 gap-4">
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Weight (lbs) *</label>
-                        <input type="number" min={0.1} max={70} step={0.1} value={weight} onChange={(e) => setWeight(e.target.value)} className={`mt-1 ${inputCls(errors.weight)}`} />
+                        <label htmlFor="shipment-weight" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Weight (lbs) *</label>
+                        <input id="shipment-weight" type="number" min={0.1} max={70} step={0.1} value={weight} onChange={(e) => setWeight(e.target.value)} className={`mt-1 ${inputCls(errors.weight)}`} />
                         {errors.weight && <p className="text-xs text-red-600 mt-1">{errors.weight}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Service *</label>
+                        <label htmlFor="shipment-service" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Service *</label>
                         <div className="relative">
-                          <select value={service} onChange={(e) => chooseService(e.target.value)} className="mt-1 w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors bg-white appearance-none">
+                          <select id="shipment-service" value={service} onChange={(e) => chooseService(e.target.value)} className="mt-1 w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors bg-white appearance-none">
                             {SERVICES.map((s) => (
                               <option key={s.name} value={s.name}>{s.name}</option>
                             ))}
