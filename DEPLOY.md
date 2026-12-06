@@ -175,6 +175,40 @@ The `custom_reason` column is added automatically and idempotently on first API
 use after deployment. Existing reasons and notes remain intact. This changes
 only records in this application; it does not place a hold with a real carrier.
 
+## Shipment editing, TEST records, and the audit log
+
+- **Admin → Shipment History → Edit shipment** corrects both addresses, weight,
+  and the optional delivery date. Tracking number, service, status, original
+  price, and TEST classification are not changed by this editor. Changing weight
+  does not purchase additional postage or recalculate the original price.
+- Edits include a revision check. If another request changes the shipment, the
+  editor reports a conflict instead of silently overwriting it. Refresh the
+  dashboard and reopen the editor to load the current revision.
+- Generated samples persist `is_test=true`. Editing their names cannot remove
+  the flag. History defaults to **Business only**, with **TEST only** and **All
+  shipments** filters. Receipts, printable sample labels, and history display
+  test markings; CSV exports include the classification and honor the filter.
+- Summary counts, total spend, delivered/moving counts, active business-hold
+  counts, and service distribution exclude TEST shipments. A one-time-effective
+  idempotent migration classifies older samples only when both sender/recipient
+  names and companies match the previous generator's explicit TEST markers.
+  Unmarked older samples cannot be identified reliably and are not inferred.
+- **Admin Activity Log** shows actor email, action, tracking number, date/time,
+  and recorded details. Filter by an exact tracking number or load older pages
+  (50 events each). It records shipment creation, detail edits (before/after),
+  status updates, deletion, hold placement, and hold release.
+- Each mutation and its audit insert are one atomic SQL statement: if logging
+  fails, the corresponding change is rolled back. Deleted shipments retain
+  their history. Earlier actions are not reconstructed retroactively.
+- The log and full shipment directory are administrator-only. Edit snapshots
+  contain addresses and must be treated as personal data. There is no log-delete
+  API; database owners still control retention and backups. This is an application
+  audit trail, not tamper-proof storage against database administrators.
+
+The `is_test`, `revision`, and `admin_activity` schema changes run automatically
+on first API use after deployment. No live database migration is performed while
+running local tests.
+
 ## Validation
 
 ```bash

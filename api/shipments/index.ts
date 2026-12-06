@@ -1,6 +1,9 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { ensureSchema, query } from "../_db.js";
-import { fail, requireAdmin, requireUser } from "../_auth.js";
+import { fail, requireAdmin } from "../_auth.js";
+
+import { auditedMutation } from "../_audit.js";
+import { validAddress, validEta, validScans, validStatus, validWeight } from "../_shipmentValidation.js";
 
 export type ShipmentRow = {
   tracking: string;
@@ -14,6 +17,8 @@ export type ShipmentRow = {
   created_at: string;
   created_by: string;
   eta: string | null;
+  is_test: boolean;
+  revision: number;
 };
 
 /** Shapes a database row into the object the client already expects. */
@@ -28,13 +33,16 @@ export function toClientShipment(row: ShipmentRow) {
     status: row.status,
     scans: row.scans,
     createdAt: new Date(row.created_at).getTime(),
+    date: new Date(row.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }),
     createdBy: row.created_by,
+    isTest: row.is_test ?? false,
+    revision: row.revision ?? 1,
     eta: row.eta ? new Date(row.eta).getTime() : null,
   };
 }
 
 const SELECT = `select tracking, service, from_address, to_address, weight_lbs, price,
-                       status, scans, created_at, created_by, eta
+                       status, scans, created_at, created_by, eta, is_test, revision
                   from shipments`;
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -42,7 +50,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     await ensureSchema();
 
     if (req.method === "GET") {
-      await requireUser(req);
+      await requireAdmin(req);
       const rows = await query<ShipmentRow>(`${SELECT} order by created_at desc`);
       res.status(200).json({ shipments: rows.map(toClientShipment) });
       return;
@@ -61,6 +69,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const scans = body.scans ?? [];
       // Epoch ms from the client; null lets the column default apply.
       const etaRaw = body.eta;
+      if (etaRaw !== undefined && !validEta(etaRaw)) return void res.status(400).json({ error: "Enter a valid delivery estimate." });
       const eta = typeof etaRaw === "number" && Number.isFinite(etaRaw) ? new Date(etaRaw).toISOString() : null;
 
       if (!tracking || !service || !from || !to) {
@@ -70,11 +79,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return void res.status(400).json({ error: "Weight and price must be numbers." });
       }
 
-      const inserted = await query<ShipmentRow>(
-        `insert into shipments (tracking, service, from_address, to_address, weight_lbs, price, status, scans, created_by, eta)
-         values ($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7, $8::jsonb, $9, $10::timestamptz)
+      if (!validAddress(from) || !validAddress(to) || !validWeight(body.weightLbs, service) || price < 0 || price > 999999.99 || !validStatus(status) || !validScans(scans)) {
+        return void res.status(400).json({ error: "Check addresses, weight, price, status and tracking events." });
+      }
+      if (body.isTest !== undefined && typeof body.isTest !== "boolean") return void res.status(400).json({ error: "Invalid test flag." });
+      // Legacy generated samples are recognized at creation; the persisted flag
+      // cannot be removed by editing their names later.
+      const marked = [from, to].some((address) => {
+        const a = address as Record<string, unknown>;
+        return [a.name, a.company].some((v) => typeof v === "string" && /^TEST(?:\s|$)/i.test(v));
+      });
+      const isTest = body.isTest === true || marked;
+      const inserted = await auditedMutation<ShipmentRow>(
+        `insert into shipments (tracking, service, from_address, to_address, weight_lbs, price, status, scans, created_by, eta, is_test)
+         values ($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7, $8::jsonb, $9, $10::timestamptz, $11)
          on conflict (tracking) do nothing
-         returning tracking, service, from_address, to_address, weight_lbs, price, status, scans, created_at, created_by, eta`,
+         returning tracking, service, from_address, to_address, weight_lbs, price, status, scans, created_at, created_by, eta, is_test, revision`,
         [
           tracking,
           service,
@@ -86,7 +106,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           JSON.stringify(scans),
           admin.email,
           eta,
-        ]
+          isTest,
+        ], admin.email, "shipment.created", "jsonb_build_object('isTest', is_test, 'status', status)"
       );
 
       if (inserted.length === 0) {

@@ -23,6 +23,9 @@ import profile from "../api/profile.js";
 import tracking from "../api/track/[tracking].js";
 import holdHandler from "../api/holds/index.js";
 import releaseHandler from "../api/holds/[id].js";
+import shipmentList from "../api/shipments/index.js";
+import shipmentDetail from "../api/shipments/[tracking].js";
+import activityHandler from "../api/admin/activity.js";
 import { HOLD_REASONS } from "../shared/holdReasons.js";
 
 function request(body: Record<string, unknown> = {}, method = "POST") {
@@ -58,9 +61,10 @@ beforeAll(async () => {
   await state.db.exec(SCHEMA);
 }, 30000);
 beforeEach(async () => {
-  await state.db.exec("truncate users, sessions, shipments, holds, auth_rate_limits cascade");
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await state.db.exec("truncate users, sessions, shipments, holds, auth_rate_limits, admin_activity restart identity cascade");
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 afterAll(async () => { await state.db.close(); });
 
 describe("administrator bootstrap", () => {
@@ -269,6 +273,8 @@ describe("held package messages", () => {
     await releaseHandler(releaseReq, released.res);
     expect(released.result.code).toBe(200);
     expect((await publicLookup()).body.hold).toBeNull();
+    const log = await query<{ action: string }>("select action from admin_activity order by id");
+    expect(log.map((row) => row.action)).toEqual(["hold.placed", "hold.released"]);
   });
   it.each(HOLD_REASONS.filter((r) => r.code !== "CUSTOM").map((r) => [r.code]))("supports catalog reason %s without a message", async (reasonCode) => {
     await storedShipment();
@@ -278,5 +284,126 @@ describe("held package messages", () => {
     await holdHandler(req, res);
     expect(result.code).toBe(201);
     expect((await publicLookup()).body.hold.reasonCode).toBe(reasonCode);
+  });
+});
+
+
+const ADDRESS = { name: "Sample Person", company: "Example", street: "100 Example Lane", city: "Austin", state: "TX", zip: "78701" };
+const newShipment = () => ({ tracking: TRACKING, service: "Priority Mail®", from: ADDRESS, to: { ...ADDRESS, city: "Boston", state: "MA", zip: "02108" }, weightLbs: 2, price: 13, scans: [], isTest: true });
+async function createAuditedShipment() {
+  const req = await signedInRequest(newShipment());
+  req.method = "POST";
+  const result = response();
+  await shipmentList(req, result.res);
+  expect(result.result.code).toBe(201);
+  return req;
+}
+function editRequest(cookie: string | undefined, overrides: Record<string, unknown> = {}) {
+  const req = request({ action: "edit", from: { ...ADDRESS, street: "200 Example Lane" }, to: ADDRESS, weightLbs: 3.5, eta: null, expectedRevision: 1, ...overrides }, "PATCH");
+  req.headers.cookie = cookie;
+  req.query.tracking = TRACKING;
+  return req;
+}
+describe("audited shipment administration", () => {
+  it("logs creation using the authenticated actor and preserves TEST on edits", async () => {
+    const req = await createAuditedShipment();
+    const changed = response();
+    await shipmentDetail(editRequest(req.headers.cookie), changed.res);
+    expect(changed.result.code).toBe(200);
+    expect(changed.result.body.shipment).toMatchObject({ isTest: true, weightLbs: 3.5, revision: 2, price: 13 });
+    expect(changed.result.body.shipment.date).toBeTruthy();
+    const events = await query<{ action: string; actor: string; details: any }>("select * from admin_activity order by id");
+    expect(events.map((event) => event.action)).toEqual(["shipment.created", "shipment.edited"]);
+    expect(events[1].actor).toBe("owner@example.com");
+    expect(events[1].details.before.weightLbs).toBe(2);
+    expect(events[1].details.after.weightLbs).toBe(3.5);
+    expect(events[1].details.before.from.street).toBe("100 Example Lane");
+    expect(events[1].details.after.from.street).toBe("200 Example Lane");
+  });
+  it("rejects stale edits without creating a misleading audit event", async () => {
+    const req = await createAuditedShipment();
+    await shipmentDetail(editRequest(req.headers.cookie), response().res);
+    const stale = response();
+    await shipmentDetail(editRequest(req.headers.cookie, { weightLbs: 5 }), stale.res);
+    expect(stale.result.code).toBe(409);
+    expect(await query("select * from admin_activity where action = 'shipment.edited'")).toHaveLength(1);
+    expect((await query<{ weight_lbs: string }>("select weight_lbs from shipments"))[0].weight_lbs).toBe("3.50");
+  });
+  it.each([
+    { isTest: false }, { tracking: "CHANGED" }, { service: "Other" }, { price: 0 },
+    { from: { ...ADDRESS, zip: "bad" } }, { weightLbs: -1 }, { weightLbs: 71 }, { eta: "not-a-date" },
+  ])("rejects disallowed or invalid edits: %j", async (overrides) => {
+    const req = await createAuditedShipment();
+    const changed = response();
+    await shipmentDetail(editRequest(req.headers.cookie, overrides), changed.res);
+    expect(changed.result.code).toBe(400);
+    expect(await query("select * from admin_activity where action = 'shipment.edited'")).toHaveLength(0);
+  });
+  it("rolls back the shipment edit if its audit insert fails", async () => {
+    const req = await createAuditedShipment();
+    await query("alter table admin_activity add constraint test_fail_audit check (action <> 'shipment.edited')");
+    try {
+      const changed = response();
+      await shipmentDetail(editRequest(req.headers.cookie), changed.res);
+      expect(changed.result.code).toBe(500);
+      const [row] = await query<{ weight_lbs: string; revision: number }>("select weight_lbs, revision from shipments");
+      expect(row.weight_lbs).toBe("2.00");
+      expect(row.revision).toBe(1);
+    } finally {
+      await query("alter table admin_activity drop constraint test_fail_audit");
+    }
+  });
+  it("records status changes and keeps the trail after shipment deletion", async () => {
+    const req = await createAuditedShipment();
+    req.method = "PATCH";
+    req.query.tracking = TRACKING;
+    req.body = { status: "Accepted", scans: [], expectedRevision: 1 };
+    const updated = response();
+    await shipmentDetail(req, updated.res);
+    expect(updated.result.code).toBe(200);
+    req.method = "DELETE";
+    const deleted = response();
+    await shipmentDetail(req, deleted.res);
+    expect(deleted.result.code).toBe(200);
+    expect(await query("select * from shipments")).toHaveLength(0);
+    const rows = await query<{ action: string; details: any }>("select action, details from admin_activity order by id");
+    expect(rows.map((event) => event.action)).toEqual(["shipment.created", "shipment.status_changed", "shipment.deleted"]);
+    expect(rows[1].details).toMatchObject({ before: "Label Created", after: "Accepted" });
+  });
+  it("marks older generated samples during migration without changing ordinary shipments", async () => {
+    const data = newShipment();
+    await query(`insert into shipments(tracking, service, from_address, to_address, weight_lbs, price)
+      values ('OLDTEST', 'Priority Mail', $1::jsonb, $1::jsonb, 1, 5), ('ORDINARY', 'Priority Mail', $2::jsonb, $2::jsonb, 1, 5)`,
+      [JSON.stringify({ ...data.from, name: "TEST Jordan Ellis", company: "TEST — Sample Goods (Sender)" }), JSON.stringify(ADDRESS)]);
+    await state.db.exec(SCHEMA);
+    const rows = await query<{ tracking: string; is_test: boolean }>("select tracking, is_test from shipments order by tracking");
+    expect(rows).toEqual([{ tracking: "OLDTEST", is_test: true }, { tracking: "ORDINARY", is_test: false }]);
+  });
+  it("keeps audit and shipment directories admin-only", async () => {
+    const req = await signedInRequest({});
+    await query("update users set role = 'customer'");
+    req.method = "GET";
+    const audit = response(), list = response();
+    await activityHandler(req, audit.res);
+    await shipmentList(req, list.res);
+    expect(audit.result.code).toBe(403);
+    expect(list.result.code).toBe(403);
+  });
+  it("filters activity and paginates without duplicate events", async () => {
+    const req = await signedInRequest({});
+    req.method = "GET";
+    await query(`insert into admin_activity(actor, action, tracking) select 'admin@example.com', 'shipment.created', $1 from generate_series(1, 55)`, [TRACKING]);
+    await query("insert into admin_activity(actor, action, tracking) values ('other@example.com','shipment.created','OTHER')");
+    req.query.tracking = "9400 5483 1381 3152 3762 23";
+    const first = response();
+    await activityHandler(req, first.res);
+    expect(first.result.code).toBe(200);
+    expect(first.result.body.events).toHaveLength(50);
+    req.query.before = first.result.body.nextCursor;
+    const second = response();
+    await activityHandler(req, second.res);
+    expect(second.result.body.events).toHaveLength(5);
+    expect(second.result.body.nextCursor).toBeNull();
+    expect(new Set([...first.result.body.events, ...second.result.body.events].map((event) => event.id)).size).toBe(55);
   });
 });

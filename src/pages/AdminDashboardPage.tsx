@@ -25,7 +25,11 @@ import {
   Trash2,
   SlidersHorizontal,
   Shuffle,
+  Pencil,
 } from "lucide-react";
+import AdminActivityLog from "../components/AdminActivityLog";
+import ShipmentEditor from "../components/ShipmentEditor";
+import TestShipmentBadge from "../components/TestShipmentBadge";
 import PageHeader from "../components/PageHeader";
 import AdminCustomersTab from "../components/AdminCustomersTab";
 import { calcPostage } from "../data/content";
@@ -105,7 +109,7 @@ function priceFor(service: string, fromZip: string, toZip: string, lbs: number):
 /* ---------------- component ---------------- */
 
 export default function AdminDashboardPage() {
-  const [activeTab, setActiveTab] = useState<"create" | "history" | "holds" | "customers">("create");
+  const [activeTab, setActiveTab] = useState<"create" | "history" | "holds" | "customers" | "activity">("create");
   const shipments = useShipments();
 
   // holds & stops
@@ -206,6 +210,10 @@ export default function AdminDashboardPage() {
 
   // history state
   const [query, setQuery] = useState("");
+  const [testFilter, setTestFilter] = useState("business");
+  const [editingShipment, setEditingShipment] = useState<Shipment | null>(null);
+  const [editSuccess, setEditSuccess] = useState("");
+  const businessShipments = useMemo(() => shipments.filter((shipment) => !shipment.isTest), [shipments]);
   const [statusFilter, setStatusFilter] = useState<string>("All");
   const [serviceFilter, setServiceFilter] = useState<string>("All");
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "price">("newest");
@@ -219,20 +227,20 @@ export default function AdminDashboardPage() {
   }, [fromZip, toZip, lbs, service]);
 
   const stats = useMemo(() => {
-    const total = shipments.length;
-    const spend = shipments.reduce((s, x) => s + x.price, 0);
-    const delivered = shipments.filter((s) => s.status === "Delivered").length;
-    const moving = shipments.filter((s) => s.status === "In Transit" || s.status === "Out for Delivery").length;
+    const total = businessShipments.length;
+    const spend = businessShipments.reduce((s, x) => s + x.price, 0);
+    const delivered = businessShipments.filter((s) => s.status === "Delivered").length;
+    const moving = businessShipments.filter((s) => s.status === "In Transit" || s.status === "Out for Delivery").length;
     return { total, spend, delivered, moving };
-  }, [shipments]);
+  }, [businessShipments]);
 
   const byService = useMemo(() => {
     return SERVICES.map((svc) => ({
       name: svc.name,
-      count: shipments.filter((s) => s.service === svc.name).length,
+      count: businessShipments.filter((s) => s.service === svc.name).length,
       color: svc.color,
     }));
-  }, [shipments]);
+  }, [businessShipments]);
   const maxServiceCount = Math.max(1, ...byService.map((s) => s.count));
 
   const filtered = useMemo(() => {
@@ -247,14 +255,14 @@ export default function AdminDashboardPage() {
         s.createdBy.toLowerCase().includes(q);
       const matchesS = statusFilter === "All" || s.status === statusFilter;
       const matchesSvc = serviceFilter === "All" || s.service === serviceFilter;
-      return matchesQ && matchesS && matchesSvc;
+      return matchesQ && matchesS && matchesSvc && (testFilter === "all" || (testFilter === "test" ? !!s.isTest : !s.isTest));
     });
     const sorted = [...rows];
     if (sortBy === "newest") sorted.sort((a, b) => b.createdAt - a.createdAt);
     else if (sortBy === "oldest") sorted.sort((a, b) => a.createdAt - b.createdAt);
     else sorted.sort((a, b) => b.price - a.price);
     return sorted;
-  }, [shipments, query, statusFilter, serviceFilter, sortBy]);
+  }, [shipments, query, statusFilter, serviceFilter, sortBy, testFilter]);
 
   /** ZIP → city/state so the row fills itself once five digits are in. */
   const fillCityStateFromZip = async (
@@ -296,6 +304,7 @@ export default function AdminDashboardPage() {
       shipment = await createShipment({
         service,
         tracking: trackingPreview,
+        isTest: sampleGenerated,
         from: {
           name: fromName.trim(),
           company: fromCompany.trim(),
@@ -321,6 +330,7 @@ export default function AdminDashboardPage() {
       return;
     }
     setCreated(shipment);
+    if (shipment.isTest) setTestFilter("test");
     setTrackingPreview(generateTrackingNumber(service));
     setActiveTab("create");
   };
@@ -363,11 +373,11 @@ export default function AdminDashboardPage() {
   const exportCsv = () => {
     // Exports the current view — search, status and service filters included.
     const header =
-      "Tracking Number,Service,From,To,Ship Date,Est. Delivery,Status,Weight,Price,Created By\n";
+      "Tracking Number,Service,From,To,Ship Date,Est. Delivery,Status,Weight,Price,Created By,Test Shipment\n";
     const rows = filtered
       .map(
         (s) =>
-          `"${s.tracking}","${s.service}","${cityLine(s.from)}","${cityLine(s.to)}","${s.date}","${formatEta(s.eta ?? expectedDelivery(s.service, s.createdAt))}","${s.status}","${s.weightLbs.toFixed(1)} lbs","$${s.price.toFixed(2)}","${s.createdBy}"`
+          `"${s.tracking}","${s.service}","${cityLine(s.from)}","${cityLine(s.to)}","${s.date}","${formatEta(s.eta ?? expectedDelivery(s.service, s.createdAt))}","${s.status}","${s.weightLbs.toFixed(1)} lbs","$${s.price.toFixed(2)}","${s.createdBy}","${s.isTest ? "TEST" : "Business"}"`
       )
       .join("\n");
     const blob = new Blob([header + rows], { type: "text/csv" });
@@ -501,6 +511,7 @@ export default function AdminDashboardPage() {
           </div>
         </div>
 
+        <p className="mb-3 text-sm text-slate-500">Business totals exclude TEST shipments. {shipments.length - businessShipments.length} test shipment(s) can be found using the history filter.</p>
         {/* ===== Stats row ===== */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
           {[
@@ -508,7 +519,7 @@ export default function AdminDashboardPage() {
             { icon: DollarSign, label: "Total Postage Spend", value: `$${stats.spend.toFixed(2)}`, sub: "all time", tint: "bg-usps-gold/15 text-usps-darker" },
             { icon: CheckCircle2, label: "Delivered", value: stats.delivered, sub: `${stats.total ? Math.round((stats.delivered / stats.total) * 100) : 0}% success`, tint: "bg-green-600/10 text-green-700" },
             { icon: Truck, label: "In Transit", value: stats.moving, sub: "moving now", tint: "bg-usps-red/10 text-usps-red" },
-            { icon: ShieldAlert, label: "On Hold / Stopped", value: activeHolds.length, sub: "admin actions", tint: "bg-amber-500/15 text-amber-700" },
+            { icon: ShieldAlert, label: "On Hold / Stopped", value: activeHolds.filter((hold) => businessShipments.some((shipment) => normalizeTracking(shipment.tracking) === hold.tracking)).length, sub: "admin actions", tint: "bg-amber-500/15 text-amber-700" },
           ].map((c) => (
             <div key={c.label} className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 flex items-center gap-4">
               <span className={`shrink-0 h-11 w-11 rounded-xl flex items-center justify-center ${c.tint}`}>
@@ -563,6 +574,11 @@ export default function AdminDashboardPage() {
           </button>
         </div>
 
+        <button type="button" onClick={() => setActiveTab("activity")} className="mb-6 inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-6 py-3 text-sm font-bold text-usps-blue">
+          <Activity className="h-4 w-4" /> Admin Activity Log
+        </button>
+        {activeTab === "activity" && <AdminActivityLog />}
+
         {/* ===== CREATE LABEL TAB ===== */}
         {activeTab === "create" && (
           <div className="grid lg:grid-cols-3 gap-8">
@@ -574,7 +590,7 @@ export default function AdminDashboardPage() {
                   <div className="no-print bg-green-50 border border-green-200 rounded-2xl p-5 flex items-center gap-3">
                     <CheckCircle2 className="h-6 w-6 text-green-600 shrink-0" />
                     <div>
-                      <p className="font-bold text-green-900">Shipment created — label ready!</p>
+                      <p className="font-bold text-green-900">Shipment created — label ready! {created.isTest && <TestShipmentBadge />}</p>
                       <p className="text-sm text-green-700">Tracking number {created.tracking} has been added to your shipment history.</p>
                     </div>
                   </div>
@@ -582,7 +598,7 @@ export default function AdminDashboardPage() {
                   {/* printable label */}
                   <div className="print-label bg-white rounded-2xl shadow-sm border-2 border-slate-300 overflow-hidden">
                     <div className="bg-usps-darker px-6 py-3 flex items-center justify-between">
-                      <p className="text-white font-black tracking-wide">USPS® SHIPPING LABEL</p>
+                      <p className="text-white font-black tracking-wide">{created.isTest ? "TEST SHIPMENT — NOT FOR DISPATCH" : "USPS® SHIPPING LABEL"}</p>
                       <p className="text-usps-gold text-xs font-bold">{created.service}</p>
                     </div>
                     <div className="p-6 grid md:grid-cols-2 gap-6">
@@ -1012,6 +1028,12 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center gap-3">
+              <label htmlFor="test-shipment-filter" className="text-sm font-bold text-slate-700">Shipment type</label>
+              <select id="test-shipment-filter" value={testFilter} onChange={(event) => setTestFilter(event.target.value)} className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm">
+                <option value="business">Business only</option><option value="test">TEST only</option><option value="all">All shipments</option>
+              </select>
+            </div>
             {/* service + sort */}
             <div className="flex flex-wrap items-center gap-3">
               <div className="relative">
@@ -1048,6 +1070,14 @@ export default function AdminDashboardPage() {
               </p>
             </div>
 
+            {editSuccess && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{editSuccess}</p>}
+            {editingShipment && <ShipmentEditor key={editingShipment.tracking} shipment={editingShipment}
+              onCancel={() => setEditingShipment(null)} onSaved={(updated) => {
+                setEditingShipment(null);
+                setEditSuccess(`Shipment ${updated.tracking} updated. Changes are recorded in the activity log.`);
+                setCreated((current) => current?.tracking === updated.tracking ? updated : current);
+              }} />}
+
             {/* table */}
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
               {filtered.length === 0 ? (
@@ -1081,6 +1111,7 @@ export default function AdminDashboardPage() {
                             >
                               {s.tracking}
                             </Link>
+                            {s.isTest && <TestShipmentBadge />}
                           </td>
                           <td className="py-4 px-4 text-sm text-slate-700">{s.service}</td>
                           <td className="py-4 px-4 text-sm text-slate-500">{cityLine(s.from)}</td>
@@ -1110,6 +1141,9 @@ export default function AdminDashboardPage() {
                           <td className="py-4 px-4 text-sm font-bold text-slate-900 whitespace-nowrap">${s.price.toFixed(2)}</td>
                           <td className="py-4 px-4">
                             <div className="flex flex-col items-start gap-1.5">
+                              <button type="button" onClick={() => { setEditingShipment(s); setEditSuccess(""); }} className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-bold text-usps-blue">
+                                <Pencil className="h-3.5 w-3.5" /> Edit shipment
+                              </button>
                               <button
                                 onClick={() => manageShipment(s.tracking)}
                                 className={`inline-flex items-center gap-1.5 text-[11.5px] font-bold px-3 py-1.5 rounded-md border transition-colors whitespace-nowrap ${
@@ -1161,6 +1195,7 @@ export default function AdminDashboardPage() {
                           >
                             {s.tracking}
                           </Link>
+                          {s.isTest && <TestShipmentBadge />}
                           <span className="text-sm font-bold text-usps-darker whitespace-nowrap">${s.price.toFixed(2)}</span>
                         </div>
                         <p className="mt-1 text-[12.5px] text-slate-600">
@@ -1187,6 +1222,9 @@ export default function AdminDashboardPage() {
                           )}
                         </div>
                         <div className="mt-3 flex flex-wrap gap-2">
+                          <button type="button" onClick={() => { setEditingShipment(s); setEditSuccess(""); }} className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-bold text-usps-blue">
+                            <Pencil className="h-3.5 w-3.5" /> Edit shipment
+                          </button>
                           <button
                             onClick={() => manageShipment(s.tracking)}
                             className={`inline-flex items-center gap-1.5 text-[11.5px] font-bold px-3 py-1.5 rounded-md border transition-colors ${
@@ -1221,18 +1259,18 @@ export default function AdminDashboardPage() {
 
             {/* recent activity */}
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 mb-4 flex items-center gap-2"><Clock className="h-4 w-4 text-usps-blue" /> Recent Activity</h3>
+              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 mb-4 flex items-center gap-2"><Clock className="h-4 w-4 text-usps-blue" /> Recent Shipments</h3>
               <div className="space-y-3">
-                {shipments.length === 0 && (
+                {filtered.length === 0 && (
                   <p className="text-sm text-slate-500">
-                    No activity yet. Shipments you create will appear here.
+                    No shipments match this view.
                   </p>
                 )}
-                {shipments.slice(0, 5).map((s) => (
+                {filtered.slice(0, 5).map((s) => (
                   <div key={s.tracking} className="flex items-center gap-3 text-sm">
                     <span className={`h-2 w-2 rounded-full shrink-0 ${s.status === "Delivered" ? "bg-green-500" : s.status === "Label Created" ? "bg-slate-400" : "bg-usps-blue"}`} />
                     <p className="text-slate-700 flex-1 truncate">
-                      <span className="font-bold font-mono text-xs">{s.tracking}</span> · {s.service} → {cityLine(s.to)}
+                      <span className="font-bold font-mono text-xs">{s.tracking}</span> {s.isTest && <TestShipmentBadge />} · {s.service} → {cityLine(s.to)}
                     </p>
                     <p className="text-slate-400 text-xs whitespace-nowrap">{s.date}</p>
                     <p className="font-bold text-usps-darker text-xs whitespace-nowrap">${s.price.toFixed(2)}</p>

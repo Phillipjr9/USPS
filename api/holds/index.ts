@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { ensureSchema, query } from "../_db.js";
 import { fail, requireAdmin } from "../_auth.js";
 
+import { auditedMutation } from "../_audit.js";
 import { findReason } from "../../shared/holdReasons.js";
 
 export type HoldRow = {
@@ -85,12 +86,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       const id = `hold-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-      const inserted = await query<HoldRow>(
+      const inserted = await auditedMutation<HoldRow>(
         `insert into holds (id, tracking, action, reason_code, custom_reason, notes, created_by)
          values ($1, $2, $3, $4, $5, $6, $7)
          returning id, tracking, action, reason_code, custom_reason, notes, created_by, created_at,
                    released_at, released_by, release_note`,
-        [id, tracking, action, reasonCode, reasonCode === "CUSTOM" ? customReason : "", notes, admin.email]
+        [id, tracking, action, reasonCode, reasonCode === "CUSTOM" ? customReason : "", notes, admin.email],
+        admin.email, "hold.placed", "jsonb_build_object('holdId', id, 'reasonCode', reason_code, 'customReason', custom_reason, 'message', notes, 'action', action)"
       );
       res.status(201).json({ hold: toClientHold(inserted[0]) });
       return;
