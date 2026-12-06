@@ -97,6 +97,7 @@ create index if not exists holds_tracking_idx on holds(tracking);
 -- Delivery estimate. Added after the table shipped, so it has to be an
 -- idempotent alter rather than part of the create above.
 alter table shipments add column if not exists eta timestamptz;
+alter table holds add column if not exists custom_reason text not null default '';
 
 -- Shared by all serverless instances. Keys are SHA-256 digests, not emails/IPs.
 create table if not exists auth_rate_limits (

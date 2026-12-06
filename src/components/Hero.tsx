@@ -160,9 +160,9 @@ export function HoldNotice({ hold }: { hold: HoldInfo }) {
             {hold.notes && (
               <div className={`mt-3 rounded-md px-3 py-2 ${critical ? "bg-red-100/70" : "bg-amber-100/70"}`}>
                 <p className={`text-[10px] font-bold uppercase tracking-wider mb-0.5 ${critical ? "text-red-700" : "text-amber-700"}`}>
-                  Carrier notes
+                  Message from shipment administrator
                 </p>
-                <p className={`text-[12.5px] ${critical ? "text-red-900" : "text-amber-900"}`}>{hold.notes}</p>
+                <p className={`whitespace-pre-wrap break-words text-[12.5px] ${critical ? "text-red-900" : "text-amber-900"}`}>{hold.notes}</p>
               </div>
             )}
 

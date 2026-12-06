@@ -154,6 +154,27 @@ they are not real carrier shipments, verified addresses, or postage labels.
 Only fields supported by the existing form are generated; dimensions, contents,
 and declared value are not currently stored by this form.
 
+## Hold reasons and customer tracking messages
+
+Open **Admin → Holds & Stops**, enter a stored shipment's tracking number, choose
+**Hold**, and select a category/reason. The shared catalog includes 32 preset
+reasons. Select **Other → Custom reason** to enter your own reason (up to 120
+characters). An optional **Message shown on tracking** supports up to 2000
+characters and line breaks. The live preview shows the text before saving.
+Custom reasons belong to that hold; they do not modify the shared catalog.
+
+Both public tracking views show active holds with the reason, public message,
+next steps, and held date; the timeline also includes the notice. Releasing the
+hold removes it from the next lookup. Only administrators can list/create/release
+holds, and a shipment must exist before a hold can be added. Staff identifiers
+and private release notes are excluded from the public hold response. Treat the
+message as public: anyone with the tracking number can read it. Do not include
+private information, payment credentials, or unsupported carrier claims.
+
+The `custom_reason` column is added automatically and idempotently on first API
+use after deployment. Existing reasons and notes remain intact. This changes
+only records in this application; it does not place a hold with a real carrier.
+
 ## Validation
 
 ```bash

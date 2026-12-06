@@ -54,4 +54,21 @@ describe("public tracking lookup", () => {
     expect(result.isHeld).toBe(true);
     expect(result.hold?.notes).toBe("Contact support");
   });
+  it("uses the administrator's custom reason and message in the tracking notice and timeline", async () => {
+    respond({ shipment, hold: { id: "custom-test", action: "hold", reasonCode: "CUSTOM", customReason: "Appointment confirmation needed",
+      notes: "Please contact the sender.", createdAt: new Date().toISOString() } });
+    const result = await lookupTracking(shipment.tracking);
+    expect(result.status).toBe("On Hold");
+    expect(result.hold?.reasonLabel).toBe("Appointment confirmation needed");
+    expect(result.hold?.notes).toBe("Please contact the sender.");
+    expect(result.events[0].desc).toContain("Appointment confirmation needed");
+    expect(result.events[0].desc).toContain("Please contact the sender.");
+  });
+  it("never shows a raw unknown reason code", async () => {
+    respond({ shipment, hold: { id: "legacy", action: "hold", reasonCode: "OLD_INTERNAL_CODE", notes: "", createdAt: new Date().toISOString() } });
+    const result = await lookupTracking(shipment.tracking);
+    expect(result.hold?.reasonLabel).toBe("Delivery exception");
+    expect(result.events[0].desc).not.toContain("OLD_INTERNAL_CODE");
+  });
+
 });

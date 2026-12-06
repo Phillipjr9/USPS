@@ -2,7 +2,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { ensureSchema, query } from "../_db.js";
 import { fail } from "../_auth.js";
 import { toClientShipment, type ShipmentRow } from "../shipments/index.js";
-import { toClientHold } from "../holds/index.js";
+import type { HoldRow } from "../holds/index.js";
 
 /**
  * Public tracking lookup. Returns the stored shipment (if one was created in
@@ -35,19 +35,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return void res.status(404).json({ error: "Tracking number not found. Check the number and try again. This site only tracks shipments recorded here." });
     }
 
-    const holds = await query<{
-      id: string;
-      tracking: string;
-      action: "hold" | "stop";
-      reason_code: string;
-      notes: string;
-      created_by: string;
-      created_at: string;
-      released_at: string | null;
-      released_by: string | null;
-      release_note: string | null;
-    }>(
-      `select id, tracking, action, reason_code, notes, created_by, created_at,
+    const holds = await query<HoldRow>(
+      `select id, tracking, action, reason_code, custom_reason, notes, created_by, created_at,
               released_at, released_by, release_note
          from holds
         where tracking = $1 and released_at is null
@@ -58,7 +47,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     res.status(200).json({
       shipment: shipments[0] ? toClientShipment(shipments[0]) : null,
-      hold: holds[0] ? toClientHold(holds[0]) : null,
+      // Only the active customer-facing notice; never expose staff/release metadata.
+      hold: holds[0] ? {
+        id: holds[0].id,
+        action: holds[0].action,
+        reasonCode: holds[0].reason_code,
+        customReason: holds[0].custom_reason || "",
+        notes: holds[0].notes,
+        createdAt: new Date(holds[0].created_at).toISOString(),
+      } : null,
     });
   } catch (err) {
     fail(res, err);

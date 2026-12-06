@@ -9,9 +9,10 @@ type ApiTrackingResponse = {
         id: string;
         action: "hold" | "stop";
         reasonCode: string;
+        customReason?: string;
         notes: string;
         createdAt: string;
-        createdBy: string;
+        createdBy?: string;
       }
     | null;
 };

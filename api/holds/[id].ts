@@ -18,7 +18,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         `update holds
             set released_at = now(), released_by = $2, release_note = $3
           where id = $1 and released_at is null
-        returning id, tracking, action, reason_code, notes, created_by, created_at,
+        returning id, tracking, action, reason_code, custom_reason, notes, created_by, created_at,
                   released_at, released_by, release_note`,
         [id, admin.email, releaseNote]
       );

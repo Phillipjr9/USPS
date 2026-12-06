@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import AdminDashboardPage from "../src/pages/AdminDashboardPage";
+import { placeHold } from "../src/data/holds";
 import { createShipment } from "../src/data/shipments";
 
 vi.mock("../src/context/AuthContext", () => ({
@@ -16,6 +17,7 @@ vi.mock("../src/data/shipments", async (original) => ({
 vi.mock("../src/data/holds", async (original) => ({
   ...await original<typeof import("../src/data/holds")>(),
   useHolds: () => [],
+  placeHold: vi.fn(),
 }));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
@@ -65,5 +67,35 @@ describe("admin full details button", () => {
     fireEvent.change(input("to-name"), { target: { value: "Edited sample recipient" } });
     expect(input("to-name").value).toBe("Edited sample recipient");
     expect(createShipment).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("admin hold messages", () => {
+  it("requires a custom title and submits it with the public message", async () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: /Holds & Stops/ }));
+    fireEvent.change(input("hold-tracking"), { target: { value: "9400548313813152376223" } });
+    fireEvent.change(input("hold-category"), { target: { value: "Other" } });
+    expect(input("hold-reason").value).toBe("CUSTOM");
+    expect((screen.getByRole("button", { name: "Place Hold" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(input("custom-hold-reason"), { target: { value: "Appointment confirmation needed" } });
+    fireEvent.change(input("hold-notes"), { target: { value: "Please contact the sender to choose a delivery day." } });
+    expect(screen.getByText(/Public customer message/)).toBeTruthy();
+    vi.mocked(placeHold).mockResolvedValueOnce({ ok: true });
+    fireEvent.click(screen.getByRole("button", { name: "Place Hold" }));
+    await waitFor(() => expect(placeHold).toHaveBeenCalledWith(expect.objectContaining({
+      reasonCode: "CUSTOM", customReason: "Appointment confirmation needed", notes: "Please contact the sender to choose a delivery day.",
+    })));
+    await waitFor(() => expect(input("hold-tracking").value).toBe(""));
+  });
+  it("allows a catalog reason without a customer message", async () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: /Holds & Stops/ }));
+    fireEvent.change(input("hold-tracking"), { target: { value: "9400548313813152376223" } });
+    vi.mocked(placeHold).mockResolvedValueOnce({ ok: false, error: "Shipment is already held." });
+    fireEvent.click(screen.getByRole("button", { name: "Place Hold" }));
+    await waitFor(() => expect(placeHold).toHaveBeenCalledWith(expect.objectContaining({ reasonCode: "ADDR_INCOMPLETE", notes: "" })));
+    expect(await screen.findByText("Shipment is already held.")).toBeTruthy();
   });
 });

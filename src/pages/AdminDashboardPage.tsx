@@ -126,6 +126,8 @@ export default function AdminDashboardPage() {
     HOLD_REASONS.find((r) => r.category === HOLD_CATEGORIES[0])?.code ?? HOLD_REASONS[0].code
   );
   const [holdNotes, setHoldNotes] = useState("");
+  const [customHoldReason, setCustomHoldReason] = useState("");
+  const [placingHold, setPlacingHold] = useState(false);
   const [holdMsg, setHoldMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [holdQuery, setHoldQuery] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
@@ -378,14 +380,22 @@ export default function AdminDashboardPage() {
   };
 
   const submitHold = async () => {
+    if (placingHold) return;
     setHoldMsg(null);
+    if (holdReason === "CUSTOM" && !customHoldReason.trim()) {
+      setHoldMsg({ type: "error", text: "Enter your custom hold reason." });
+      return;
+    }
+    setPlacingHold(true);
     const result = await placeHold({
       tracking: holdTracking,
       action: holdAction,
       reasonCode: holdReason,
+      customReason: customHoldReason.trim(),
       notes: holdNotes,
       createdBy: adminEmail,
     });
+    setPlacingHold(false);
     if (!result.ok) {
       setHoldMsg({ type: "error", text: result.error ?? "Unable to place the hold." });
       return;
@@ -396,6 +406,7 @@ export default function AdminDashboardPage() {
     });
     setHoldTracking("");
     setHoldNotes("");
+    setCustomHoldReason("");
   };
 
   const doRelease = async (id: string) => {
@@ -1378,17 +1389,29 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
 
+                {holdReason === "CUSTOM" && (
+                  <div className="mb-4">
+                    <label htmlFor="custom-hold-reason" className="mb-1 block text-sm font-bold text-slate-700">Your custom hold reason *</label>
+                    <input id="custom-hold-reason" value={customHoldReason} maxLength={120}
+                      onChange={(e) => setCustomHoldReason(e.target.value)}
+                      placeholder="For example: Delivery appointment needs confirmation"
+                      className="w-full rounded-md border-2 border-slate-300 px-4 py-3 text-sm outline-none focus:border-usps-blue" />
+                    <p className="mt-1 text-xs text-slate-500">{customHoldReason.length}/120 characters · Visible to anyone with this tracking number.</p>
+                  </div>
+                )}
+
                 {/* preview of what the customer sees */}
                 {selectedReason && (
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 mb-4">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
                       Customer sees on tracking
                     </p>
-                    <p className="text-[13px] font-bold text-slate-900">{selectedReason.label}</p>
+                    <p className="text-[13px] font-bold text-slate-900">{holdReason === "CUSTOM" ? customHoldReason.trim() || "Your custom hold reason" : selectedReason.label}</p>
                     <p className="text-[12.5px] text-slate-600 mt-1 leading-relaxed">{selectedReason.description}</p>
                     <p className="text-[12px] text-slate-500 mt-2">
                       <span className="font-semibold">Next step shown:</span> {selectedReason.nextStep}
                     </p>
+                    {holdNotes.trim() && <p className="mt-3 whitespace-pre-wrap break-words rounded-md bg-amber-50 p-3 text-sm text-amber-900">{holdNotes.trim()}</p>}
                     <span
                       className={`inline-block mt-2 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
                         selectedReason.severity === "critical" ? "bg-red-600 text-white" : "bg-amber-500 text-white"
@@ -1402,27 +1425,31 @@ export default function AdminDashboardPage() {
                 {/* notes */}
                 <div className="mb-5">
                   <label htmlFor="hold-notes" className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Carrier Notes (optional)
+                    Message shown on tracking (optional)
                   </label>
                   <textarea
                     id="hold-notes"
                     value={holdNotes}
                     onChange={(e) => setHoldNotes(e.target.value)}
                     rows={3}
+                    maxLength={2000}
+                    aria-describedby="hold-message-help"
                     placeholder="Details shown to the customer under the reason…"
                     className="w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors resize-y"
                   />
                 </div>
 
+                <p id="hold-message-help" className="mb-4 text-xs text-slate-500">{holdNotes.length}/2000 characters. Public customer message — do not include private information, passwords, or payment details.</p>
+
                 <button
                   onClick={submitHold}
-                  disabled={!holdTracking.trim()}
+                  disabled={placingHold || !holdTracking.trim() || (holdReason === "CUSTOM" && !customHoldReason.trim())}
                   className={`w-full disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold py-3.5 rounded-xl transition-colors flex items-center justify-center gap-2 ${
                     holdAction === "stop" ? "bg-usps-red hover:bg-usps-reddark" : "bg-amber-600 hover:bg-amber-700"
                   }`}
                 >
                   {holdAction === "stop" ? <Ban className="h-4 w-4" /> : <PauseCircle className="h-4 w-4" />}
-                  {holdAction === "stop" ? "Stop Tracking" : "Place Hold"}
+                  {placingHold ? "Saving…" : holdAction === "stop" ? "Stop Tracking" : "Place Hold"}
                 </button>
               </div>
 

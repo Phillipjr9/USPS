@@ -21,6 +21,9 @@ import login from "../api/auth/login.js";
 import register from "../api/auth/register.js";
 import profile from "../api/profile.js";
 import tracking from "../api/track/[tracking].js";
+import holdHandler from "../api/holds/index.js";
+import releaseHandler from "../api/holds/[id].js";
+import { HOLD_REASONS } from "../shared/holdReasons.js";
 
 function request(body: Record<string, unknown> = {}, method = "POST") {
   return { method, body, headers: { host: "app.example", origin: "https://app.example" }, socket: { remoteAddress: "192.0.2.1" }, query: {} } as unknown as VercelRequest;
@@ -190,5 +193,90 @@ describe("public tracking API", () => {
     expect(result.code).toBe(404);
     expect(result.body.shipment).toBeUndefined();
     expect(result.headers["Cache-Control"]).toBe("no-store");
+  });
+});
+
+
+const TRACKING = "9400548313813152376223";
+async function storedShipment() {
+  await query(`insert into shipments (tracking, service, from_address, to_address, weight_lbs, price)
+    values ($1, 'Priority Mail', '{}'::jsonb, '{}'::jsonb, 1, 10)`, [TRACKING]);
+}
+async function publicLookup() {
+  const req = request({}, "GET");
+  req.query.tracking = TRACKING;
+  const { res, result } = response();
+  await tracking(req, res);
+  return result;
+}
+
+describe("held package messages", () => {
+  it("migrates an existing database idempotently", async () => {
+    await state.db.exec(SCHEMA);
+    await state.db.exec(SCHEMA);
+    expect(await query("select custom_reason from holds")).toEqual([]);
+  });
+  it("requires administrator access to create holds", async () => {
+    const req = await signedInRequest({ tracking: TRACKING, action: "hold", reasonCode: "CUSTOM", customReason: "Review" });
+    await query("update users set role = 'customer'");
+    req.method = "POST";
+    const { res, result } = response();
+    await holdHandler(req, res);
+    expect(result.code).toBe(403);
+  });
+  it.each([
+    ["unrecognized reason", { reasonCode: "NOT_REAL" }],
+    ["missing custom reason", { reasonCode: "CUSTOM", customReason: "  " }],
+    ["overlong custom reason", { reasonCode: "CUSTOM", customReason: "x".repeat(121) }],
+    ["overlong message", { notes: "x".repeat(2001) }],
+    ["invalid action", { action: "delete" }],
+  ])("rejects %s", async (_, patch) => {
+    const req = await signedInRequest({ tracking: TRACKING, action: "hold", reasonCode: "ADDR_INCOMPLETE", ...patch });
+    req.method = "POST";
+    const { res, result } = response();
+    await holdHandler(req, res);
+    expect(result.code).toBe(400);
+  });
+  it("rejects holds for shipments not recorded here", async () => {
+    const req = await signedInRequest({ tracking: TRACKING, action: "hold", reasonCode: "ADDR_INCOMPLETE" });
+    req.method = "POST";
+    const { res, result } = response();
+    await holdHandler(req, res);
+    expect(result.code).toBe(404);
+  });
+  it("persists a custom reason and public message, hides staff data, then clears on release", async () => {
+    await storedShipment();
+    const req = await signedInRequest({ tracking: "9400 5483 1381 3152 3762 23", action: "hold", reasonCode: "CUSTOM",
+      customReason: "Appointment needs confirmation", notes: "Contact the sender.\nPlease confirm a delivery date." });
+    req.method = "POST";
+    const { res, result } = response();
+    await holdHandler(req, res);
+    expect(result.code).toBe(201);
+    const lookup = await publicLookup();
+    expect(lookup.code).toBe(200);
+    expect(lookup.body.hold.customReason).toBe("Appointment needs confirmation");
+    expect(lookup.body.hold.notes).toBe("Contact the sender.\nPlease confirm a delivery date.");
+    expect(lookup.body.hold.createdBy).toBeUndefined();
+    expect(lookup.body.hold.releasedBy).toBeUndefined();
+    expect(lookup.body.hold.releaseNote).toBeUndefined();
+    const duplicate = response();
+    await holdHandler(req, duplicate.res);
+    expect(duplicate.result.code).toBe(409);
+    const releaseReq = request({ releaseNote: "Internal release note" }, "PATCH");
+    releaseReq.headers.cookie = req.headers.cookie;
+    releaseReq.query.id = result.body.hold.id;
+    const released = response();
+    await releaseHandler(releaseReq, released.res);
+    expect(released.result.code).toBe(200);
+    expect((await publicLookup()).body.hold).toBeNull();
+  });
+  it.each(HOLD_REASONS.filter((r) => r.code !== "CUSTOM").map((r) => [r.code]))("supports catalog reason %s without a message", async (reasonCode) => {
+    await storedShipment();
+    const req = await signedInRequest({ tracking: TRACKING, action: "hold", reasonCode });
+    req.method = "POST";
+    const { res, result } = response();
+    await holdHandler(req, res);
+    expect(result.code).toBe(201);
+    expect((await publicLookup()).body.hold.reasonCode).toBe(reasonCode);
   });
 });

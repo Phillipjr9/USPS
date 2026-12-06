@@ -1,3 +1,4 @@
+import { holdReasonLabel } from "../../shared/holdReasons";
 import { USPS_ASSETS } from "./uspsAssets";
 import { findActiveHold, findReason, formatHoldDate } from "./holds";
 import {
@@ -430,6 +431,7 @@ export interface HoldOverlay {
   action: "hold" | "stop";
   reasonCode: string;
   reasonLabel?: string;
+  customReason?: string;
   notes: string;
   createdAt: string;
   createdBy?: string;
@@ -441,11 +443,11 @@ export function applyHold(
   hold: HoldOverlay
 ) {
   const reason = findReason(hold.reasonCode);
-  const reasonLabel = hold.reasonLabel ?? reason?.label ?? hold.reasonCode;
+  const reasonLabel = hold.reasonLabel ?? holdReasonLabel(hold.reasonCode, hold.customReason);
   const isStop = hold.action === "stop";
 
   const holdEvent = {
-    title: isStop ? "Tracking stopped by USPS" : "Delivery placed on hold",
+    title: isStop ? "Shipment movement stopped" : "Delivery placed on hold",
     desc: `${reasonLabel}${hold.notes ? ` — ${hold.notes}` : ""}`,
     loc: "—",
     date: formatHoldDate(hold.createdAt),
@@ -463,7 +465,7 @@ export function applyHold(
       reasonCode: hold.reasonCode,
       reasonLabel,
       reasonDescription: reason?.description ?? reasonLabel,
-      nextStep: reason?.nextStep ?? "Contact Customer Service at 1-800-275-8777 for assistance.",
+      nextStep: reason?.nextStep ?? "Contact the sender or shipment support for an update.",
       category: reason?.category ?? "General",
       severity: reason?.severity ?? ("warning" as const),
       notes: hold.notes,
