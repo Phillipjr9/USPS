@@ -44,3 +44,53 @@ describe("customer-visible held package alerts", () => {
     expect(notice.textContent).toContain("Please contact the sender.");
   });
 });
+
+const destinations = [
+  { country: "US" as const, street: "100 Example Lane, Apt 2", city: "Boston", state: "MA", zip: "02108", countryName: "United States" },
+  { country: "CA" as const, street: "200 Example Street, Unit 3", city: "Toronto", state: "ON", zip: "M5V 3A8", countryName: "Canada" },
+  { country: "GB" as const, street: "300 Example Road", city: "London", state: "", zip: "SW1A 1AA", countryName: "United Kingdom" },
+];
+
+describe.each(["home", "tracking page"])("destination address on %s", (view) => {
+  it.each(destinations.flatMap((destination) => (["hold", "stop"] as const).map((action) => ({ ...destination, action }))))("keeps the $country address visible during $action", async (destination) => {
+    const { countryName, action, ...to } = destination;
+    const data = {
+      ...response,
+      shipment: { ...response.shipment, to: { ...to, name: "Private Recipient Name", company: "Private Company" } },
+      hold: { ...response.hold, action },
+    };
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(JSON.stringify(data))));
+    if (view === "home") {
+      render(<MemoryRouter><TrackPanel /></MemoryRouter>);
+      fireEvent.change(screen.getByLabelText("Search or Enter a Tracking Number"), { target: { value: tracking } });
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    } else {
+      render(<MemoryRouter initialEntries={[`/track?n=${tracking}`]}><TrackPage /></MemoryRouter>);
+    }
+    const address = await screen.findByRole("region", { name: "Delivery address" });
+    expect(address.textContent).toContain(to.street);
+    expect(address.textContent).toContain(to.city);
+    expect(address.textContent).toContain(to.zip);
+    expect(address.textContent).toContain(countryName);
+    expect(address.textContent).toContain("not its current location");
+    expect(screen.getByRole("alert").textContent).toContain("Appointment needs confirmation");
+    expect(address.textContent).not.toContain("Private Recipient Name");
+    expect(address.textContent).not.toContain("Private Company");
+    expect(address.querySelector("address")).toBeTruthy();
+  });
+  it("shows the same destination without a hold and with no scans yet", async () => {
+    const data = { shipment: { ...response.shipment, to: destinations[1] }, hold: null };
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(JSON.stringify(data))));
+    if (view === "home") {
+      render(<MemoryRouter><TrackPanel /></MemoryRouter>);
+      fireEvent.change(screen.getByLabelText("Search or Enter a Tracking Number"), { target: { value: tracking } });
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    } else {
+      render(<MemoryRouter initialEntries={[`/track?n=${tracking}`]}><TrackPage /></MemoryRouter>);
+    }
+    const address = await screen.findByRole("region", { name: "Delivery address" });
+    expect(address.textContent).toContain(destinations[1].street);
+    expect(address.textContent).not.toContain("Delivery is paused");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

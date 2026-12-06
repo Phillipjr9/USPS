@@ -49,6 +49,7 @@ describe("single-function API dispatcher", () => {
     expect(req.query.before).toBe("100");
   });
   it.each([
+    ["/api/delivery/9400%205483", "track", "tracking", "9400 5483"],
     ["/api/track/9400%205483", "track", "tracking", "9400 5483"],
     ["/api/shipments/94005483", "shipment", "tracking", "94005483"],
     ["/api/holds/hold-example", "hold", "id", "hold-example"],
@@ -65,7 +66,7 @@ describe("single-function API dispatcher", () => {
     expect(res.status).toHaveBeenCalledWith(404);
     for (const route of Object.values(routes)) expect(route).not.toHaveBeenCalled();
   });
-  it.each(["/api/track/%", "/api/track/a%2Fb", "/api/holds/a%5Cb", "/api/holds/a%00b", "/api//shipments"])("rejects malformed/ambiguous paths: %s", async (url) => {
+  it.each(["/api/delivery/%", "/api/delivery/a%2Fb", "/api/track/%", "/api/track/a%2Fb", "/api/holds/a%5Cb", "/api/holds/a%00b", "/api//shipments"])("rejects malformed/ambiguous paths: %s", async (url) => {
     const res = response();
     await handler(request(url), res);
     expect(res.status).toHaveBeenCalledWith(400);

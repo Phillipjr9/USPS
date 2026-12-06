@@ -1,3 +1,4 @@
+import DeliveryAddress from "./DeliveryAddress";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight, ChevronDown, CheckCircle2, Circle, Package, Search, Loader2, ArrowRight, AlertTriangle, AlertCircle, ShieldAlert, RefreshCw } from "lucide-react";
@@ -362,6 +363,7 @@ export function TrackPanel() {
         </div>
 
         {result.hold && <HoldNotice hold={result.hold} />}
+        <DeliveryAddress address={result.deliveryAddress} held={Boolean(result.hold)} />
         <div className="grid sm:grid-cols-2 gap-x-6">
           {result.events.map((ev, i) => (
             <div key={i} className="flex gap-3 pb-4 relative">
