@@ -411,3 +411,39 @@ describe("audited shipment administration", () => {
     expect(new Set([...first.result.body.events, ...second.result.body.events].map((event) => event.id)).size).toBe(55);
   });
 });
+
+describe("international shipment persistence", () => {
+  it.each([
+    { country: "CA", city: "Toronto", state: "ON", zip: "M5V 3A8" },
+    { country: "GB", city: "London", state: "", zip: "SW1A 1AA" },
+  ])("creates, publicly tracks and audits edits to $country addresses", async (destination) => {
+    const req = await signedInRequest({ ...newShipment(), from: { ...ADDRESS, country: "US" }, to: { ...ADDRESS, ...destination }, eta: null });
+    req.method = "POST";
+    const created = response();
+    await shipmentList(req, created.res);
+    expect(created.result.code).toBe(201);
+    expect(created.result.body.shipment.to).toMatchObject(destination);
+    const tracked = await publicLookup();
+    expect(tracked.code).toBe(200);
+    expect(tracked.body.shipment.to).toMatchObject(destination);
+    expect(tracked.body.shipment.eta).toBeNull();
+    const updated = response();
+    await shipmentDetail(editRequest(req.headers.cookie, {
+      from: { ...ADDRESS, ...destination }, to: { ...ADDRESS, country: "US" },
+    }), updated.res);
+    expect(updated.result.code).toBe(200);
+    const events = await query<{ details: any }>("select details from admin_activity where action = 'shipment.edited'");
+    expect(events[0].details.before.to.country).toBe(destination.country);
+    expect(events[0].details.after.from.country).toBe(destination.country);
+    expect((await publicLookup()).body.shipment.from).toMatchObject(destination);
+  });
+  it("rejects a Canadian address with a US ZIP without writing a shipment or audit event", async () => {
+    const req = await signedInRequest({ ...newShipment(), to: { ...ADDRESS, country: "CA", state: "ON" } });
+    req.method = "POST";
+    const result = response();
+    await shipmentList(req, result.res);
+    expect(result.result.code).toBe(400);
+    expect(await query("select * from shipments")).toHaveLength(0);
+    expect(await query("select * from admin_activity")).toHaveLength(0);
+  });
+});

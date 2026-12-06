@@ -8,6 +8,7 @@ import {
 } from "../lib/addressSuggest";
 
 interface Props {
+  enabled?: boolean;
   value: string;
   onChange: (value: string) => void;
   /** Fires when the customer picks a suggestion; fills city/state/ZIP. */
@@ -26,6 +27,7 @@ interface Props {
  * by hand still works exactly as before.
  */
 export default function AddressAutocomplete({
+  enabled = true,
   value,
   onChange,
   onPick,
@@ -41,8 +43,12 @@ export default function AddressAutocomplete({
   const boxRef = useRef<HTMLDivElement>(null);
   const reqRef = useRef<{ abort: AbortController | null }>({ abort: null });
 
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; reqRef.current.abort?.abort(); }; }, []);
+
   // Fetch suggestions shortly after typing stops.
   useEffect(() => {
+    if (!enabled) { setOptions([]); return; }
     if (!open) return;
     const q = value.trim();
     if (q.length < 4) {
@@ -68,8 +74,8 @@ export default function AddressAutocomplete({
       setActive(-1);
     }, 420);
 
-    return () => clearTimeout(timer);
-  }, [value, open]);
+    return () => { clearTimeout(timer); reqRef.current.abort?.abort(); };
+  }, [value, open, enabled]);
 
   // Close the list when focus leaves the combobox.
   useEffect(() => {
@@ -84,6 +90,7 @@ export default function AddressAutocomplete({
     setOpen(false);
     setActive(-1);
     const resolved = await resolveSuggestion(s);
+    if (!mounted.current || !enabled) return;
     onPick(resolved);
     onChange(resolved.street || resolved.label);
   };

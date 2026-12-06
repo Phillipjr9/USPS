@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { COUNTRIES, addressLabels, normalizePostal, validPostal, validRegion, type CountryCode } from "../../shared/address";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Package,
@@ -155,6 +156,12 @@ export default function AdminDashboardPage() {
 
   const adminEmail = user?.email ?? "";
 
+  const [fromCountry, setFromCountry] = useState<CountryCode>("US");
+  const [toCountry, setToCountry] = useState<CountryCode>("US");
+  const international = fromCountry !== "US" || toCountry !== "US";
+  const [internationalPrice, setInternationalPrice] = useState("");
+  const [internationalEta, setInternationalEta] = useState("");
+
   // form state
   const [fromName, setFromName] = useState("");
   const [fromCompany, setFromCompany] = useState("");
@@ -168,6 +175,8 @@ export default function AdminDashboardPage() {
   const [toCity, setToCity] = useState("");
   const [toState, setToState] = useState("");
   const [toZip, setToZip] = useState("");
+  const latestAddress = useRef({ fromCountry, toCountry, fromZip, toZip });
+  latestAddress.current = { fromCountry, toCountry, fromZip, toZip };
   const [weight, setWeight] = useState("1");
   const [service, setService] = useState<string>(SERVICES[2].name);
   const [errors, setErrors] = useState<FormErrors>({});
@@ -187,7 +196,7 @@ export default function AdminDashboardPage() {
     const hasDetails = [fromName, fromCompany, fromAddr, fromCity, fromState, fromZip,
       toName, toCompany, toAddr, toCity, toState, toZip].some((value) => value.trim()) || weight !== "1";
     if (hasDetails && !window.confirm("Replace the current sender, recipient, weight and tracking number with fictional test details?")) return;
-    const sample = generateSampleShipment(service);
+    const sample = generateSampleShipment(service, fromCountry, toCountry);
     setFromName(sample.from.name);
     setFromCompany(sample.from.company);
     setFromAddr(sample.from.street);
@@ -220,11 +229,11 @@ export default function AdminDashboardPage() {
 
   const lbs = parseFloat(weight) || 0;
   const estimate = useMemo(() => {
-    if (fromZip.length === 5 && toZip.length === 5 && lbs > 0) {
+    if (!international && validPostal(fromZip, "US") && validPostal(toZip, "US") && lbs > 0) {
       return priceFor(service, fromZip, toZip, lbs);
     }
     return null;
-  }, [fromZip, toZip, lbs, service]);
+  }, [fromZip, toZip, lbs, service, international]);
 
   const stats = useMemo(() => {
     const total = businessShipments.length;
@@ -267,12 +276,13 @@ export default function AdminDashboardPage() {
   /** ZIP → city/state so the row fills itself once five digits are in. */
   const fillCityStateFromZip = async (
     zip: string,
+    side: "from" | "to",
     setCity: (v: string) => void,
     setSt: (v: string) => void
   ) => {
     if (zip.length !== 5) return;
     const hit = await zipToCityState(zip);
-    if (!hit) return;
+    if (!hit || latestAddress.current[`${side}Country`] !== "US" || latestAddress.current[`${side}Zip`].slice(0, 5) !== zip) return;
     setCity(hit.city);
     setSt(hit.state);
   };
@@ -282,15 +292,16 @@ export default function AdminDashboardPage() {
     if (!fromName.trim()) e.fromName = "Sender name is required";
     if (!fromAddr.trim()) e.fromAddr = "Street address is required";
     if (!fromCity.trim()) e.fromCity = "City is required";
-    if (!fromState.trim()) e.fromState = "State is required";
-    if (!/^\d{5}$/.test(fromZip)) e.fromZip = "Enter a valid 5-digit ZIP";
+    if (!validRegion(fromState.trim().toUpperCase(), fromCountry)) e.fromState = "Enter a valid state / province code";
+    if (!validPostal(fromZip, fromCountry)) e.fromZip = `Enter a valid ${addressLabels(fromCountry).postal} (e.g. ${addressLabels(fromCountry).example})`;
     if (!toName.trim()) e.toName = "Recipient name is required";
     if (!toAddr.trim()) e.toAddr = "Street address is required";
     if (!toCity.trim()) e.toCity = "City is required";
-    if (!toState.trim()) e.toState = "State is required";
-    if (!/^\d{5}$/.test(toZip)) e.toZip = "Enter a valid 5-digit ZIP";
+    if (!validRegion(toState.trim().toUpperCase(), toCountry)) e.toState = "Enter a valid state / province code";
+    if (!validPostal(toZip, toCountry)) e.toZip = `Enter a valid ${addressLabels(toCountry).postal} (e.g. ${addressLabels(toCountry).example})`;
     if (lbs < 0.1 || lbs > 70) e.weight = "Weight must be 0.1–70 lbs";
     if (service.includes("First-Class") && lbs > 0.8) e.weight = "First-Class Mail® packages must weigh 13 oz (0.8 lbs) or less";
+    if (international && (!internationalPrice.trim() || !Number.isFinite(Number(internationalPrice)) || Number(internationalPrice) < 0 || Number(internationalPrice) > 999999.99)) e.price = "Enter the confirmed shipping charge in USD";
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -298,7 +309,7 @@ export default function AdminDashboardPage() {
   const createLabel = async () => {
     if (!validate()) return;
     setActionError(null);
-    const p = priceFor(service, fromZip, toZip, lbs);
+    const price = international ? Number(internationalPrice) : priceFor(service, fromZip, toZip, lbs).price;
     let shipment: ShipmentRecord;
     try {
       shipment = await createShipment({
@@ -306,23 +317,26 @@ export default function AdminDashboardPage() {
         tracking: trackingPreview,
         isTest: sampleGenerated,
         from: {
+          country: fromCountry,
           name: fromName.trim(),
           company: fromCompany.trim(),
           street: fromAddr.trim(),
           city: fromCity.trim(),
-          state: fromState.toUpperCase(),
-          zip: fromZip,
+          state: fromState.trim().toUpperCase(),
+          zip: normalizePostal(fromZip, fromCountry),
         },
         to: {
+          country: toCountry,
           name: toName.trim(),
           company: toCompany.trim(),
           street: toAddr.trim(),
           city: toCity.trim(),
-          state: toState.toUpperCase(),
-          zip: toZip,
+          state: toState.trim().toUpperCase(),
+          zip: normalizePostal(toZip, toCountry),
         },
         weightLbs: lbs,
-        price: p.price,
+        price,
+        ...(international ? { eta: internationalEta ? new Date(`${internationalEta}T12:00:00`).getTime() : null } : {}),
         createdBy: adminEmail,
       });
     } catch (err) {
@@ -360,6 +374,7 @@ export default function AdminDashboardPage() {
   };
 
   const resetForm = () => {
+    setFromCountry("US"); setToCountry("US"); setInternationalPrice(""); setInternationalEta("");
     setFromName(""); setFromCompany(""); setFromAddr(""); setFromCity(""); setFromState(""); setFromZip("");
     setToName(""); setToCompany(""); setToAddr(""); setToCity(""); setToState(""); setToZip("");
     setWeight("1");
@@ -377,7 +392,7 @@ export default function AdminDashboardPage() {
     const rows = filtered
       .map(
         (s) =>
-          `"${s.tracking}","${s.service}","${cityLine(s.from)}","${cityLine(s.to)}","${s.date}","${formatEta(s.eta ?? expectedDelivery(s.service, s.createdAt))}","${s.status}","${s.weightLbs.toFixed(1)} lbs","$${s.price.toFixed(2)}","${s.createdBy}","${s.isTest ? "TEST" : "Business"}"`
+          `"${s.tracking}","${s.service}","${cityLine(s.from)}","${cityLine(s.to)}","${s.date}","${(s.eta ? formatEta(s.eta) : "Pending")}","${s.status}","${s.weightLbs.toFixed(1)} lbs","$${s.price.toFixed(2)}","${s.createdBy}","${s.isTest ? "TEST" : "Business"}"`
       )
       .join("\n");
     const blob = new Blob([header + rows], { type: "text/csv" });
@@ -642,7 +657,7 @@ export default function AdminDashboardPage() {
                         </div>
                         <div className="bg-green-50 rounded-lg p-3">
                           <p className="text-[10px] font-bold uppercase tracking-wider text-green-700">Est. Delivery</p>
-                          <p className="font-bold text-green-900">{formatEta(created.eta ?? expectedDelivery(created.service, created.createdAt))}</p>
+                          <p className="font-bold text-green-900">{(created.eta ? formatEta(created.eta) : "Pending")}</p>
                         </div>
                         <div className="bg-slate-50 rounded-lg p-3">
                           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Postage</p>
@@ -731,6 +746,12 @@ export default function AdminDashboardPage() {
                   <div>
                     <p className="text-sm font-bold text-usps-darker mb-3 flex items-center gap-2"><MapPin className="h-4 w-4 text-usps-blue" /> Sender Address</p>
 
+                    <div className="mb-4">
+                      <label htmlFor="from-country" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Sender country</label>
+                      <select id="from-country" value={fromCountry} onChange={(e) => { setFromCountry(e.target.value as CountryCode); setFromState(""); setFromZip(""); setInternationalPrice(""); setInternationalEta(""); setErrors({}); }} className="mt-1 w-full rounded-md border-2 border-slate-300 px-4 py-3 text-sm">
+                        {Object.entries(COUNTRIES).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+                      </select>
+                    </div>
                     {/* Origin location — fills the sender block from a real Post Office */}
                     <div className="mb-4">
                       <label htmlFor="from-location" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -738,6 +759,7 @@ export default function AdminDashboardPage() {
                       </label>
                       <div className="relative">
                         <select
+                          disabled={fromCountry !== "US"}
                           id="from-location"
                           value=""
                           onChange={(e) => {
@@ -776,6 +798,8 @@ export default function AdminDashboardPage() {
                     <div className="mt-4">
                       <label htmlFor="from-address" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Street Address *</label>
                       <AddressAutocomplete
+                        key={fromCountry}
+                        enabled={fromCountry === "US"}
                         id="from-address"
                         value={fromAddr}
                         onChange={setFromAddr}
@@ -796,13 +820,13 @@ export default function AdminDashboardPage() {
                         {errors.fromCity && <p className="text-xs text-red-600 mt-1">{errors.fromCity}</p>}
                       </div>
                       <div>
-                        <label htmlFor="from-state" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">State *</label>
-                        <input id="from-state" value={fromState} onChange={(e) => setFromState(e.target.value)} placeholder="NY" maxLength={2} className={`mt-1 ${inputCls(errors.fromState)} uppercase`} />
+                        <label htmlFor="from-state" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{addressLabels(fromCountry).region}</label>
+                        <input id="from-state" value={fromState} onChange={(e) => setFromState(e.target.value)} placeholder={fromCountry === "CA" ? "ON" : fromCountry === "GB" ? "Optional" : "NY"} maxLength={fromCountry === "GB" ? 200 : 2} className={`mt-1 ${inputCls(errors.fromState)} uppercase`} />
                         {errors.fromState && <p className="text-xs text-red-600 mt-1">{errors.fromState}</p>}
                       </div>
                       <div>
-                        <label htmlFor="from-zip" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">ZIP Code *</label>
-                        <input id="from-zip" value={fromZip} onChange={(e) => setFromZip(e.target.value.replace(/\D/g, "").slice(0, 5))} onBlur={() => void fillCityStateFromZip(fromZip, setFromCity, setFromState)} placeholder="10001" inputMode="numeric" className={`mt-1 ${inputCls(errors.fromZip)} font-mono`} />
+                        <label htmlFor="from-zip" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{addressLabels(fromCountry).postal} *</label>
+                        <input id="from-zip" value={fromZip} onChange={(e) => setFromZip(e.target.value.toUpperCase().slice(0, 10))} onBlur={() => { setFromZip(normalizePostal(fromZip, fromCountry)); if (fromCountry === "US") void fillCityStateFromZip(fromZip.slice(0, 5), "from", setFromCity, setFromState); }} placeholder={addressLabels(fromCountry).example} inputMode={fromCountry === "US" ? "numeric" : "text"} className={`mt-1 ${inputCls(errors.fromZip)} font-mono`} />
                         {errors.fromZip && <p className="text-xs text-red-600 mt-1">{errors.fromZip}</p>}
                       </div>
                     </div>
@@ -811,6 +835,12 @@ export default function AdminDashboardPage() {
                   {/* To */}
                   <div className="border-t border-slate-200 pt-6">
                     <p className="text-sm font-bold text-usps-darker mb-3 flex items-center gap-2"><MapPin className="h-4 w-4 text-usps-red" /> Recipient Address</p>
+                    <div className="mb-4">
+                      <label htmlFor="to-country" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Recipient country</label>
+                      <select id="to-country" value={toCountry} onChange={(e) => { setToCountry(e.target.value as CountryCode); setToState(""); setToZip(""); setInternationalPrice(""); setInternationalEta(""); setErrors({}); }} className="mt-1 w-full rounded-md border-2 border-slate-300 px-4 py-3 text-sm">
+                        {Object.entries(COUNTRIES).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+                      </select>
+                    </div>
                     <div className="grid md:grid-cols-2 gap-4">
                       <div>
                         <label htmlFor="to-name" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Full Name *</label>
@@ -825,6 +855,8 @@ export default function AdminDashboardPage() {
                     <div className="mt-4">
                       <label htmlFor="to-address" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Street Address *</label>
                       <AddressAutocomplete
+                        key={toCountry}
+                        enabled={toCountry === "US"}
                         id="to-address"
                         value={toAddr}
                         onChange={setToAddr}
@@ -846,13 +878,13 @@ export default function AdminDashboardPage() {
                         {errors.toCity && <p className="text-xs text-red-600 mt-1">{errors.toCity}</p>}
                       </div>
                       <div>
-                        <label htmlFor="to-state" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">State *</label>
-                        <input id="to-state" value={toState} onChange={(e) => setToState(e.target.value)} placeholder="CA" maxLength={2} className={`mt-1 ${inputCls(errors.toState)} uppercase`} />
+                        <label htmlFor="to-state" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{addressLabels(toCountry).region}</label>
+                        <input id="to-state" value={toState} onChange={(e) => setToState(e.target.value)} placeholder={toCountry === "CA" ? "ON" : toCountry === "GB" ? "Optional" : "NY"} maxLength={toCountry === "GB" ? 200 : 2} className={`mt-1 ${inputCls(errors.toState)} uppercase`} />
                         {errors.toState && <p className="text-xs text-red-600 mt-1">{errors.toState}</p>}
                       </div>
                       <div>
-                        <label htmlFor="to-zip" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">ZIP Code *</label>
-                        <input id="to-zip" value={toZip} onChange={(e) => setToZip(e.target.value.replace(/\D/g, "").slice(0, 5))} onBlur={() => void fillCityStateFromZip(toZip, setToCity, setToState)} placeholder="90210" inputMode="numeric" className={`mt-1 ${inputCls(errors.toZip)} font-mono`} />
+                        <label htmlFor="to-zip" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{addressLabels(toCountry).postal} *</label>
+                        <input id="to-zip" value={toZip} onChange={(e) => setToZip(e.target.value.toUpperCase().slice(0, 10))} onBlur={() => { setToZip(normalizePostal(toZip, toCountry)); if (toCountry === "US") void fillCityStateFromZip(toZip.slice(0, 5), "to", setToCity, setToState); }} placeholder={addressLabels(toCountry).example} inputMode={toCountry === "US" ? "numeric" : "text"} className={`mt-1 ${inputCls(errors.toZip)} font-mono`} />
                         {errors.toZip && <p className="text-xs text-red-600 mt-1">{errors.toZip}</p>}
                       </div>
                     </div>
@@ -887,7 +919,7 @@ export default function AdminDashboardPage() {
                         {estimate ? (
                           <span>Live estimate · Zone {estimate.zone} · {estimate.time}</span>
                         ) : (
-                          <span>Enter valid 5-digit origin & destination ZIPs for a live price estimate</span>
+                          <span>{international ? "International pricing: enter the confirmed charge below" : "Enter origin & destination ZIPs for a domestic price estimate"}</span>
                         )}
                       </div>
                       <p className="font-black text-xl text-usps-blue">{estimate ? `$${estimate.price.toFixed(2)}` : "—"}</p>
@@ -911,10 +943,19 @@ export default function AdminDashboardPage() {
                         {trackingPreview}
                       </p>
                       <p className="mt-1.5 text-[12.5px] text-slate-600">
-                        <span className="font-bold text-slate-800">Expected delivery {formatEta(etaPreview)}</span>
-                        <span className="text-slate-400"> · {transitWindow(service).label} from today</span>
+                        <span className="font-bold text-slate-800">{international ? "International delivery estimate: enter a carrier-confirmed date below, or leave pending." : `Expected delivery ${formatEta(etaPreview)}`}</span>
+                        {!international && <span className="text-slate-400"> · {transitWindow(service).label} from today</span>}
                       </p>
                     </div>
+
+                    {international && <div className="mt-4 space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
+                      <p className="text-sm text-amber-900">International / non-US shipment record. US domestic rates and transit windows do not apply. Enter the carrier-confirmed charge; recording a shipment does not purchase postage or complete customs forms. Confirm service availability with the carrier.</p>
+                      <label htmlFor="international-price" className="block text-sm font-bold">Shipping charge (USD)</label>
+                      <input id="international-price" type="number" min="0" max="999999.99" step="0.01" value={internationalPrice} onChange={(e) => setInternationalPrice(e.target.value)} className="w-full rounded border p-2" />
+                      {errors.price && <p role="alert" className="text-sm text-red-700">{errors.price}</p>}
+                      <label htmlFor="international-eta" className="block text-sm font-bold">Confirmed delivery date (optional)</label>
+                      <input id="international-eta" type="date" value={internationalEta} onChange={(e) => setInternationalEta(e.target.value)} className="w-full rounded border p-2" />
+                    </div>}
 
                     <button
                       onClick={createLabel}
@@ -1118,7 +1159,7 @@ export default function AdminDashboardPage() {
                           <td className="py-4 px-4 text-sm text-slate-700">{cityLine(s.to)}</td>
                           <td className="py-4 px-4 text-sm text-slate-500 whitespace-nowrap">{s.date}</td>
                           <td className="py-4 px-4 text-sm font-semibold text-green-800 whitespace-nowrap">
-                            {formatEta(s.eta ?? expectedDelivery(s.service, s.createdAt))}
+                            {(s.eta ? formatEta(s.eta) : "Pending")}
                           </td>
                           <td className="py-4 px-4 text-sm text-slate-500 whitespace-nowrap">{s.weightLbs.toFixed(1)} lbs</td>
                           <td className="py-4 px-4">
@@ -1204,7 +1245,7 @@ export default function AdminDashboardPage() {
                         <p className="mt-0.5 text-[11.5px] text-slate-400">
                           {s.date} · {s.weightLbs.toFixed(1)} lbs · est.{" "}
                           <span className="font-semibold text-green-800">
-                            {formatEta(s.eta ?? expectedDelivery(s.service, s.createdAt))}
+                            {(s.eta ? formatEta(s.eta) : "Pending")}
                           </span>
                           {s.createdBy ? ` · ${s.createdBy}` : ""}
                         </p>

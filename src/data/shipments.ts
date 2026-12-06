@@ -1,3 +1,4 @@
+import { COUNTRIES, countryOf, isInternational, type CountryCode } from "../../shared/address";
 import { useEffect, useSyncExternalStore } from "react";
 import { api, errorMessage, type ApiError } from "../lib/api";
 import { generateTrackingNumber } from "./tracking";
@@ -19,6 +20,8 @@ export type ShipmentStatus =
   | "Delivered";
 
 export interface ShipmentAddress {
+  /** Missing on legacy records means United States. */
+  country?: CountryCode;
   name: string;
   company: string;
   street: string;
@@ -88,7 +91,7 @@ export function formatScanDate(iso: string): string {
 
 /** "New York, NY 10001" */
 export function cityLine(a: ShipmentAddress): string {
-  return `${a.city}, ${a.state.toUpperCase()} ${a.zip}`;
+  return `${a.city}${a.state ? `, ${a.country === "GB" ? a.state : a.state.toUpperCase()}` : ""} ${a.zip}${a.country ? `, ${COUNTRIES[countryOf(a)]}` : ""}`;
 }
 
 /* ---------------- scan scripts ---------------- */
@@ -228,6 +231,7 @@ export function findShipment(tracking: string): ShipmentRecord | undefined {
 }
 
 export interface NewShipmentInput {
+  eta?: number | null;
   service: string;
   /** Pre-generated number from the form; omitted means generate one now. */
   tracking?: string;
@@ -253,7 +257,7 @@ export async function createShipment(input: NewShipmentInput): Promise<ShipmentR
     status: "Label Created",
     createdAt,
     date: formatDate(createdAt),
-    eta: expectedDelivery(input.service, createdAt),
+    eta: input.eta !== undefined ? input.eta : isInternational(input.from, input.to) ? null : expectedDelivery(input.service, createdAt),
     scans: initialScans(createdAt),
     createdBy: input.createdBy,
   };

@@ -254,3 +254,28 @@ import { query } from "./_db.js"; // resolves to _db.ts at build time
 
 `api/` and `server/` are included in `tsconfig.json`. Run the full test suite,
 `npm run typecheck`, `npm run check:links`, and `npm run build` before deployment.
+
+## Shipment countries (US, Canada, United Kingdom)
+
+The create-shipment form and shipment editor support independent sender and
+recipient countries: `US`, `CA`, and `GB` (displayed as United Kingdom). USA can
+be the origin for Canadian or UK delivery; reverse routes can also be recorded.
+Addresses retain the existing JSONB shape with an optional `country` field, so
+no database migration is needed. Missing country on legacy records means US.
+Canada requires a province/territory code and Canadian postal code. UK county is
+optional and UK postcode formats are accepted. US ZIP and ZIP+4 are supported.
+Postcodes are normalized to uppercase and standard spacing by the forms.
+Country-aware validation also runs server-side for creation and editing.
+
+US address suggestions, ZIP city/state lookup and Post Office autofill are only
+active for US addresses. Sample details follow both selected countries and remain
+permanently classified as TEST. History, CSV, print summaries and public tracking
+locations include the country when present. Audited address edits include country.
+
+The domestic rate calculator only applies when both endpoints are US. Other
+routes require an administrator-entered, carrier-confirmed charge in USD and
+allow an optional carrier-confirmed delivery date. An omitted date remains pending,
+not a domestic transit promise. Country changes in the editor clear the old date;
+prices/services remain unchanged by editing, so review them with the carrier.
+This is shipment record support, not international postage purchasing, customs
+processing, live carrier rates, or a guarantee of carrier service availability.

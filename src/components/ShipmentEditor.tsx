@@ -1,3 +1,4 @@
+import { COUNTRIES, addressLabels, countryOf, normalizePostal, validPostal, validRegion, type CountryCode } from "../../shared/address";
 import { useState } from "react";
 import { editShipment, type ShipmentRecord, type ShipmentAddress } from "../data/shipments";
 import { errorMessage } from "../lib/api";
@@ -21,10 +22,17 @@ export default function ShipmentEditor({ shipment, onSaved, onCancel }: {
     event.preventDefault();
     if (busy) return;
     setError("");
+    for (const [label, address] of [["Sender", from], ["Recipient", to]] as const) {
+      const country = countryOf(address);
+      if (!validRegion(address.state, country) || !validPostal(address.zip, country)) {
+        setError(`${label}: check the ${addressLabels(country).region} and ${addressLabels(country).postal}.`);
+        return;
+      }
+    }
     setBusy(true);
     try {
       const updated = await editShipment(shipment.tracking, {
-        from, to, weightLbs: Number(weight), expectedRevision: shipment.revision ?? 1,
+        from: { ...from, zip: normalizePostal(from.zip, countryOf(from)) }, to: { ...to, zip: normalizePostal(to.zip, countryOf(to)) }, weightLbs: Number(weight), expectedRevision: shipment.revision ?? 1,
         eta: eta === dateValue(shipment.eta) ? shipment.eta ?? null : eta ? new Date(`${eta}T12:00:00`).getTime() : null,
       });
       onSaved(updated);
@@ -37,12 +45,18 @@ export default function ShipmentEditor({ shipment, onSaved, onCancel }: {
   const addressFields = (side: "from" | "to", value: ShipmentAddress, set: (address: ShipmentAddress) => void) => (
     <fieldset disabled={busy} className="space-y-3">
       <legend className="mb-3 font-bold text-slate-800">{side === "from" ? "Sender" : "Recipient"}</legend>
-      {([['name', 'Full name'], ['company', 'Company'], ['street', 'Street address'], ['city', 'City'], ['state', 'State'], ['zip', 'ZIP code']] as const).map(([key, label]) => (
+      <div>
+        <label htmlFor={`edit-${side}-country`} className="mb-1 block text-sm font-medium">Country</label>
+        <select id={`edit-${side}-country`} value={countryOf(value)} onChange={(event) => { set({ ...value, country: event.target.value as CountryCode, state: "", zip: "" }); setEta(""); }} className="w-full rounded-md border border-slate-300 px-3 py-2">
+          {Object.entries(COUNTRIES).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+        </select>
+      </div>
+      {([['name', 'Full name'], ['company', 'Company'], ['street', 'Street address'], ['city', 'City'], ['state', addressLabels(countryOf(value)).region], ['zip', addressLabels(countryOf(value)).postal]] as const).map(([key, label]) => (
         <div key={key}>
           <label htmlFor={`edit-${side}-${key}`} className="mb-1 block text-sm font-medium">{label}</label>
-          <input id={`edit-${side}-${key}`} autoFocus={side === "from" && key === "name"} required={key !== "company"} value={value[key] || ""}
-            maxLength={key === "state" ? 2 : key === "zip" ? 5 : 200}
-            pattern={key === "state" ? "[A-Z]{2}" : key === "zip" ? "[0-9]{5}" : undefined}
+          <input id={`edit-${side}-${key}`} autoFocus={side === "from" && key === "name"} required={key !== "company" && !(key === "state" && countryOf(value) === "GB")} value={value[key] || ""}
+            maxLength={key === "state" && countryOf(value) !== "GB" ? 2 : key === "zip" ? 10 : 200}
+            pattern={key === "state" && countryOf(value) !== "GB" ? "[A-Z]{2}" : undefined}
             onChange={(event) => set({ ...value, [key]: key === "state" ? event.target.value.toUpperCase() : event.target.value })}
             className="w-full rounded-md border border-slate-300 px-3 py-2 focus:border-usps-blue" />
         </div>

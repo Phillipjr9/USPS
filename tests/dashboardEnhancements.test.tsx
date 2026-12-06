@@ -110,3 +110,23 @@ describe("admin activity log", () => {
     expect(within(document.body).queryByText("No activity matches this view.")).toBeNull();
   });
 });
+
+describe("country-aware shipment editing", () => {
+  it("defaults legacy addresses to US and submits normalized UK postcodes with optional county", async () => {
+    const saved = vi.fn();
+    vi.mocked(editShipment).mockResolvedValueOnce(business);
+    render(<ShipmentEditor shipment={business} onSaved={saved} onCancel={vi.fn()} />);
+    const input = (id: string) => document.getElementById(id) as HTMLInputElement;
+    expect(input("edit-to-country").value).toBe("US");
+    fireEvent.change(input("edit-to-country"), { target: { value: "GB" } });
+    expect(input("edit-to-state").required).toBe(false);
+    expect(input("edit-to-state").value).toBe("");
+    fireEvent.change(input("edit-to-city"), { target: { value: "London" } });
+    fireEvent.change(input("edit-to-zip"), { target: { value: "sw1a1aa" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save shipment changes" }));
+    await waitFor(() => expect(editShipment).toHaveBeenCalledWith(business.tracking, expect.objectContaining({
+      to: expect.objectContaining({ country: "GB", state: "", city: "London", zip: "SW1A 1AA" }), eta: null,
+    })));
+    await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  });
+});

@@ -1,3 +1,4 @@
+import type { CountryCode } from "../../shared/address";
 import { generateTrackingNumber } from "./tracking";
 import type { ShipmentAddress } from "./shipments";
 
@@ -20,7 +21,12 @@ const COMPANIES = ["Sample Goods", "Example Supply", "Demo Outfitters", "Test Tr
 const randomIndex = (length: number) => Math.floor(Math.random() * length);
 const pick = <T,>(items: readonly T[]): T => items[randomIndex(items.length)];
 
-function address(location: (typeof CITIES)[number], role: "Sender" | "Recipient"): ShipmentAddress {
+const INTERNATIONAL_CITIES = {
+  CA: [{ city: "Toronto", state: "ON", zip: "M5V 3A8" }, { city: "Vancouver", state: "BC", zip: "V6B 1A1" }],
+  GB: [{ city: "London", state: "", zip: "SW1A 1AA" }, { city: "Manchester", state: "", zip: "M1 1AE" }],
+};
+
+function address(location: { city: string; state: string; zip: string; country?: CountryCode }, role: "Sender" | "Recipient"): ShipmentAddress {
   return {
     name: `TEST ${pick(FIRST_NAMES)} ${pick(LAST_NAMES)}`,
     company: `TEST — ${pick(COMPANIES)} (${role})`,
@@ -30,13 +36,13 @@ function address(location: (typeof CITIES)[number], role: "Sender" | "Recipient"
 }
 
 /** Local form-only sample data. Does not create a shipment or contact a carrier. */
-export function generateSampleShipment(service: string) {
+export function generateSampleShipment(service: string, fromCountry: CountryCode = "US", toCountry: CountryCode = "US") {
   const origin = randomIndex(CITIES.length);
   // A nonzero offset guarantees a distinct destination without a retry loop.
   const destination = (origin + 1 + randomIndex(CITIES.length - 1)) % CITIES.length;
   return {
-    from: address(CITIES[origin], "Sender"),
-    to: address(CITIES[destination], "Recipient"),
+    from: address({ ...(fromCountry === "US" ? CITIES[origin] : pick(INTERNATIONAL_CITIES[fromCountry])), country: fromCountry }, "Sender"),
+    to: address({ ...(toCountry === "US" ? CITIES[destination] : pick(INTERNATIONAL_CITIES[toCountry])), country: toCountry }, "Recipient"),
     service,
     weightLbs: service.includes("First-Class")
       ? (1 + randomIndex(8)) / 10

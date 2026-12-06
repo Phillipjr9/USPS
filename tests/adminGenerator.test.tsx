@@ -99,3 +99,43 @@ describe("admin hold messages", () => {
     expect(await screen.findByText("Shipment is already held.")).toBeTruthy();
   });
 });
+
+describe("country-aware shipment creation", () => {
+  it.each([
+    ["US", "CA", "ON", "m5v3a8", "M5V 3A8"],
+    ["US", "GB", "", "sw1a1aa", "SW1A 1AA"],
+    ["CA", "US", "NY", "10001", "10001"],
+  ])("records %s to %s with a manual international charge", async (origin, destination, region, postal, normalized) => {
+    setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.change(input("from-country"), { target: { value: origin } });
+    fireEvent.change(input("to-country"), { target: { value: destination } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate full details" }));
+    fireEvent.change(input("to-state"), { target: { value: region } });
+    fireEvent.change(input("to-zip"), { target: { value: postal } });
+    expect(input("from-country").value).toBe(origin);
+    expect(input("to-country").value).toBe(destination);
+    expect(screen.queryByText(/Live estimate · Zone/)).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Create Shipment/ }).at(-1)!);
+    expect(createShipment).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("confirmed shipping charge");
+    fireEvent.change(input("international-price"), { target: { value: "42.50" } });
+    vi.mocked(createShipment).mockRejectedValueOnce(new Error("Mock: no database write"));
+    fireEvent.click(screen.getAllByRole("button", { name: /^Create Shipment/ }).at(-1)!);
+    await waitFor(() => expect(createShipment).toHaveBeenCalledWith(expect.objectContaining({
+      from: expect.objectContaining({ country: origin }),
+      to: expect.objectContaining({ country: destination, state: region, zip: normalized }),
+      price: 42.5, eta: null,
+    })));
+  });
+  it("does not strip letters from postcodes and disables US Post Office autofill abroad", () => {
+    setup();
+    fireEvent.change(input("from-country"), { target: { value: "CA" } });
+    fireEvent.change(input("from-zip"), { target: { value: "K1A 0B1" } });
+    expect(input("from-zip").value).toBe("K1A 0B1");
+    expect((input("from-location") as unknown as HTMLSelectElement).disabled).toBe(true);
+    fireEvent.change(input("from-country"), { target: { value: "US" } });
+    expect(input("from-zip").value).toBe("");
+    expect((input("from-location") as unknown as HTMLSelectElement).disabled).toBe(false);
+  });
+});

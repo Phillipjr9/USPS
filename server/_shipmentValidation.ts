@@ -1,3 +1,4 @@
+import { isCountry, validPostal, validRegion } from "../shared/address.js";
 const STATUSES = ["Label Created", "Accepted", "In Transit", "Out for Delivery", "Delivered"];
 export function validStatus(value: unknown): boolean {
   return typeof value === "string" && STATUSES.includes(value);
@@ -5,9 +6,11 @@ export function validStatus(value: unknown): boolean {
 export function validAddress(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const address = value as Record<string, unknown>;
+  const country = address.country === undefined ? "US" : address.country;
+  if (!isCountry(country)) return false;
   return ["name", "street", "city"].every((key) => typeof address[key] === "string" && !!address[key].trim() && address[key].length <= 200)
-    && typeof address.state === "string" && /^[A-Z]{2}$/.test(address.state)
-    && typeof address.zip === "string" && /^\d{5}$/.test(address.zip)
+    && typeof address.state === "string" && validRegion(address.state, country)
+    && typeof address.zip === "string" && address.zip.length <= 16 && validPostal(address.zip, country)
     && (address.company === undefined || (typeof address.company === "string" && address.company.length <= 200));
 }
 export function validWeight(value: unknown, service: string): boolean {
