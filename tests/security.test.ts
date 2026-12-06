@@ -5,8 +5,8 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 // Exercise the actual Postgres schema, counters and auth SQL in an isolated
 // in-memory database. No production database or network access is used.
 const state = vi.hoisted(() => ({ db: null as unknown as PGlite }));
-vi.mock("../api/_db.js", async (original) => {
-  const actual = await original<typeof import("../api/_db.js")>();
+vi.mock("../server/_db.js", async (original) => {
+  const actual = await original<typeof import("../server/_db.js")>();
   return {
     ...actual,
     ensureSchema: async () => {},
@@ -14,18 +14,19 @@ vi.mock("../api/_db.js", async (original) => {
   };
 });
 
-import { SCHEMA, ensureBootstrapAdmin, query } from "../api/_db.js";
-import { hashPassword, verifyPassword } from "../api/_password.js";
-import { consumeAttempt, clientAddress } from "../api/_rateLimit.js";
-import login from "../api/auth/login.js";
-import register from "../api/auth/register.js";
-import profile from "../api/profile.js";
-import tracking from "../api/track/[tracking].js";
-import holdHandler from "../api/holds/index.js";
-import releaseHandler from "../api/holds/[id].js";
-import shipmentList from "../api/shipments/index.js";
-import shipmentDetail from "../api/shipments/[tracking].js";
-import activityHandler from "../api/admin/activity.js";
+import { SCHEMA, ensureBootstrapAdmin, query } from "../server/_db.js";
+import { hashPassword, verifyPassword } from "../server/_password.js";
+import { consumeAttempt, clientAddress } from "../server/_rateLimit.js";
+import login from "../server/auth/login.js";
+import register from "../server/auth/register.js";
+import profile from "../server/profile.js";
+import tracking from "../server/track/[tracking].js";
+import apiHandler from "../api/[...path].ts";
+import holdHandler from "../server/holds/index.js";
+import releaseHandler from "../server/holds/[id].js";
+import shipmentList from "../server/shipments/index.js";
+import shipmentDetail from "../server/shipments/[tracking].js";
+import activityHandler from "../server/admin/activity.js";
 import { HOLD_REASONS } from "../shared/holdReasons.js";
 
 function request(body: Record<string, unknown> = {}, method = "POST") {
@@ -208,9 +209,10 @@ async function storedShipment() {
 }
 async function publicLookup() {
   const req = request({}, "GET");
+  req.url = `/api/track/${TRACKING}`;
   req.query.tracking = TRACKING;
   const { res, result } = response();
-  await tracking(req, res);
+  await apiHandler(req, res);
   return result;
 }
 
@@ -384,8 +386,10 @@ describe("audited shipment administration", () => {
     await query("update users set role = 'customer'");
     req.method = "GET";
     const audit = response(), list = response();
-    await activityHandler(req, audit.res);
-    await shipmentList(req, list.res);
+    req.url = "/api/admin/activity";
+    await apiHandler(req, audit.res);
+    req.url = "/api/shipments";
+    await apiHandler(req, list.res);
     expect(audit.result.code).toBe(403);
     expect(list.result.code).toBe(403);
   });

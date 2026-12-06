@@ -1,7 +1,8 @@
 # Deploying to Vercel
 
-The app is a static Vite SPA plus Vercel serverless functions in `api/` that
-talk to a Neon Postgres database.
+The app is a static Vite SPA plus **one** Vercel serverless function at
+`api/[...path].ts` that talks to Neon Postgres. `server/router.ts` dispatches
+requests to the existing handlers in `server/`.
 
 ## 1. Connect the database
 
@@ -37,7 +38,7 @@ vercel --prod
 
 There is no migration step. The first request to any `/api` route runs
 `CREATE TABLE IF NOT EXISTS` for `users`, `sessions`, `shipments` and `holds`, plus shared `auth_rate_limits` counters.
-Schema source of truth: `api/_db.ts`.
+Schema source of truth: `server/_db.ts`.
 
 To inspect or reset it, run those statements in the Neon SQL editor.
 
@@ -106,7 +107,7 @@ so tests cannot mutate production data.
 `npm run dev` serves only the Vite app — `/api` routes will 404. Use:
 
 ```bash
-npx vercel dev        # app + serverless functions on one port
+npx vercel dev        # app + API function on one port
 ```
 
 with a `.env.local` containing `DATABASE_URL` (see `.env.example`).
@@ -115,7 +116,7 @@ with a `.env.local` containing `DATABASE_URL` (see `.env.example`).
 
 The app uses `HashRouter`, so every URL is `/#/...` and no rewrite is needed.
 `vercel.json` deliberately has **no** catch-all rewrite: a `/(.*)` → `/index.html`
-rule shadows the `/api` functions.
+rule would shadow the `/api` function.
 
 ## Security notes
 
@@ -219,17 +220,32 @@ npm run check:links
 npm run build
 ```
 
+## Hobby-plan function packaging
+
+Vercel Hobby permits at most 12 functions per deployment. Previously there were
+13 endpoint files under `api/`. The app now deploys a single catch-all function,
+`api/[...path].ts`, which imports `server/router.ts`. The existing URLs, methods,
+query parameters, cookies, authentication checks, and response shapes stay the
+same. Dynamic shipment, hold and tracking identifiers are extracted from the
+URL path; query parameters cannot override them.
+
+Keep **all implementation files and helpers in `server/`**, not in `api/`.
+Adding a new endpoint means adding a handler in `server/` and registering its
+route in `server/router.ts`, not creating another function. The build runs
+`npm run check:functions` and fails if `api/` contains anything except the single
+entry point. Do not add a catch-all SPA rewrite: HashRouter does not need one.
+The catch-all function handles API subpaths; `/api` itself is not a service
+endpoint.
+
 ## Note for maintainers
 
-`package.json` sets `"type": "module"`, so Vercel compiles each file in `api/` to
-a native ES module and does **not** bundle the local files together. As a result,
-relative imports inside `api/` must carry an explicit `.js` extension:
+`package.json` sets `"type": "module"`. Relative imports in `api/` and `server/`
+must carry an explicit `.js` extension so Vercel's native ES module output can
+resolve them, even though source files use `.ts`:
 
 ```ts
-import { query } from "./_db.js"; // correct — resolves to _db.ts at build time
-import { query } from "./_db";    // crashes at runtime: ERR_MODULE_NOT_FOUND
+import { query } from "./_db.js"; // resolves to _db.ts at build time
 ```
 
-A missing extension produces `500 FUNCTION_INVOCATION_FAILED` on every route that
-imports the file, while the build still succeeds — so it is easy to miss. `api/`
-is included in `tsconfig.json`, and `npx tsc --noEmit` catches other mistakes there.
+`api/` and `server/` are included in `tsconfig.json`. Run the full test suite,
+`npm run typecheck`, `npm run check:links`, and `npm run build` before deployment.

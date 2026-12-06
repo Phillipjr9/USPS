@@ -5,11 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "npm run check:functions && vite build",
     "preview": "vite preview",
     "check:links": "node scripts/check-links.mjs",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:functions": "node scripts/check-functions.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.0",
