@@ -1,3 +1,4 @@
+import DeliveryAddress from "../components/DeliveryAddress";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -371,6 +372,8 @@ function TrackingResult({
   // "Your item was delivered at the front door or porch at 4:15 pm on ... in LAWRENCE, KS 66049."
   const latestSentence = held
     ? `Your item is currently ${result.status.toLowerCase()} — ${result.hold?.reasonLabel.toLowerCase()}.`
+    : !latest
+    ? "No tracking events have been recorded yet."
     : result.status === "Delivered"
     ? `Your item was delivered at ${latest.date}${latest.loc !== "—" ? ` in ${latest.loc}` : ""}.`
     : `Your item is ${latest.title} as of ${latest.date}${latest.loc !== "—" ? ` in ${latest.loc}` : ""}.`;
@@ -440,11 +443,11 @@ function TrackingResult({
         >
           {result.status}
         </p>
-        <p className="mt-1 text-[14px] font-semibold text-slate-800">{latest.title}</p>
-        {latest.loc !== "—" && (
+        <p className="mt-1 text-[14px] font-semibold text-slate-800">{latest?.title ?? "No tracking events recorded yet."}</p>
+        {latest?.loc && latest.loc !== "—" && (
           <p className="mt-1 text-[13px] uppercase tracking-wide text-slate-600">{latest.loc}</p>
         )}
-        <p className="mt-0.5 text-[13px] text-slate-500">{latest.date}</p>
+        <p className="mt-0.5 text-[13px] text-slate-500">{latest?.date}</p>
         {!held && result.eta && (
           <p className="mt-2 inline-flex flex-wrap items-baseline gap-1.5 rounded bg-usps-light px-2.5 py-1 text-[12.5px] text-usps-darker">
             <span className="font-bold uppercase tracking-wider text-[10.5px] text-slate-500">
@@ -461,6 +464,8 @@ function TrackingResult({
           <HoldNotice hold={result.hold} />
         </div>
       )}
+
+      <DeliveryAddress address={result.deliveryAddress} held={held} />
 
       {/* Scan list */}
       <ul className="mt-6 space-y-5">

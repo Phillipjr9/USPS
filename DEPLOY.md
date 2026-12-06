@@ -331,3 +331,17 @@ a content blocker, a proxy, or a failed TLS connection can all cause it. If the
 problem persists after deploying, capture the affected tracking URL, browser,
 and failed request status/error from the browser Network panel. Never send
 session cookies, database URLs, passwords or authorization headers.
+
+## Delivery address during holds
+
+Public tracking results include a separate **Delivery address** panel on the
+tracking page and home-page tracker. It uses only the shipment's recorded street,
+city, state/province/county, postal code and country. Recipient names, company
+names and staff metadata are not added to this panel. The destination is visible
+to anyone who can look up the tracking number, including during a hold or stop.
+
+A hold changes the status, delay notice and timeline, not the destination address.
+The panel explicitly distinguishes the destination from the parcel's current
+location. Releasing a hold retains the same address on the next lookup. Missing
+address data is never fabricated. This is presentation-only: no shipment or hold
+records, address values, or database configuration are changed.

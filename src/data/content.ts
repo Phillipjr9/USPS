@@ -415,6 +415,12 @@ export function trackingFromShipment(s: ShipmentRecord) {
     stageIndex,
     eta,
     service: s.service,
+    // Public presentation needs the destination address, not recipient identity
+    // or staff metadata. Retain it independently of the latest scan location.
+    deliveryAddress: {
+      street: s.to.street || "", city: s.to.city || "", state: s.to.state || "",
+      zip: s.to.zip || "", country: s.to.country,
+    },
     events,
   };
 }
@@ -438,8 +444,8 @@ export interface HoldOverlay {
 }
 
 /** Applies an administrative hold on top of a tracking result. */
-export function applyHold(
-  base: ReturnType<typeof mockTrackingBase> | ReturnType<typeof trackingFromShipment>,
+export function applyHold<T extends ReturnType<typeof mockTrackingBase> | ReturnType<typeof trackingFromShipment>>(
+  base: T,
   hold: HoldOverlay
 ) {
   const reason = findReason(hold.reasonCode);

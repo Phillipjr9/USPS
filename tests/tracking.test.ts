@@ -131,3 +131,26 @@ describe("shipment lookup transport", () => {
     }
   });
 });
+
+describe("destination continuity across a hold", () => {
+  it("retains the recorded address before hold, during hold/stop and after release", async () => {
+    const to = { name: "Recipient name", company: "Company", street: "100 Example Street", city: "Toronto", state: "ON", zip: "M5V 3A8", country: "CA" };
+    const hold = { id: "continuity", action: "hold", reasonCode: "ADMIN_STOP", notes: "Contact support", createdAt: new Date().toISOString() };
+    const before = { shipment: { ...shipment, to }, hold: null };
+    respond(before);
+    const original = await lookupTracking(shipment.tracking);
+    for (const action of ["hold", "stop"]) {
+      respond({ ...before, hold: { ...hold, action } });
+      const held = await lookupTracking(shipment.tracking);
+      expect(held.deliveryAddress).toEqual(original.deliveryAddress);
+      expect(held.eta).toContain("Delayed");
+      expect(held.isHeld).toBe(true);
+      expect(held.deliveryAddress).not.toHaveProperty("name");
+      expect(held.deliveryAddress).not.toHaveProperty("company");
+    }
+    respond(before);
+    const released = await lookupTracking(shipment.tracking);
+    expect(released.deliveryAddress).toEqual(original.deliveryAddress);
+    expect(released.isHeld).toBe(false);
+  });
+});
