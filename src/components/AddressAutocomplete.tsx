@@ -1,3 +1,4 @@
+import type { CountryCode } from "../../shared/address";
 import { useEffect, useId, useRef, useState } from "react";
 import { Loader2, MapPin, Search } from "lucide-react";
 import {
@@ -8,7 +9,8 @@ import {
 } from "../lib/addressSuggest";
 
 interface Props {
-  enabled?: boolean;
+  country?: CountryCode;
+  required?: boolean;
   value: string;
   onChange: (value: string) => void;
   /** Fires when the customer picks a suggestion; fills city/state/ZIP. */
@@ -27,7 +29,8 @@ interface Props {
  * by hand still works exactly as before.
  */
 export default function AddressAutocomplete({
-  enabled = true,
+  country = "US",
+  required = false,
   value,
   onChange,
   onPick,
@@ -43,20 +46,24 @@ export default function AddressAutocomplete({
   const boxRef = useRef<HTMLDivElement>(null);
   const reqRef = useRef<{ abort: AbortController | null }>({ abort: null });
 
+  const latest = useRef({ country, value });
+  latest.current = { country, value };
+  const selection = useRef(0);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; reqRef.current.abort?.abort(); }; }, []);
 
   // Fetch suggestions shortly after typing stops.
   useEffect(() => {
-    if (!enabled) { setOptions([]); return; }
-    if (!open) return;
+    setLoading(false);
+    setActive(-1);
+    if (!open) { setOptions([]); return; }
     const q = value.trim();
     if (q.length < 4) {
-      setOptions(postOfficeSuggestions(q));
+      setOptions(country === "US" ? postOfficeSuggestions(q) : []);
       return;
     }
 
-    const local = postOfficeSuggestions(q);
+    const local = country === "US" ? postOfficeSuggestions(q) : [];
     setOptions(local);
 
     const timer = setTimeout(async () => {
@@ -64,9 +71,9 @@ export default function AddressAutocomplete({
       const controller = new AbortController();
       reqRef.current.abort = controller;
       setLoading(true);
-      const remote = await addressSuggestions(q, controller.signal);
+      const remote = await addressSuggestions(q, controller.signal, country);
+      if (controller.signal.aborted || !mounted.current || latest.current.country !== country || latest.current.value !== value) return;
       setLoading(false);
-      if (controller.signal.aborted) return;
       // De-dupe: a Post Office address may also come back from the geocoder.
       const seen = new Set(local.map((l) => `${l.street}|${l.zip}`));
       const merged = [...local, ...remote.filter((r) => !seen.has(`${r.street}|${r.zip}`))];
@@ -75,7 +82,7 @@ export default function AddressAutocomplete({
     }, 420);
 
     return () => { clearTimeout(timer); reqRef.current.abort?.abort(); };
-  }, [value, open, enabled]);
+  }, [value, open, country]);
 
   // Close the list when focus leaves the combobox.
   useEffect(() => {
@@ -89,10 +96,11 @@ export default function AddressAutocomplete({
   const choose = async (s: AddressSuggestion) => {
     setOpen(false);
     setActive(-1);
-    const resolved = await resolveSuggestion(s);
-    if (!mounted.current || !enabled) return;
+    const token = ++selection.current;
+    const selectedValue = value;
+    const resolved = await resolveSuggestion(s, country);
+    if (!resolved || !mounted.current || token !== selection.current || latest.current.country !== country || latest.current.value !== selectedValue) return;
     onPick(resolved);
-    onChange(resolved.street || resolved.label);
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -103,7 +111,7 @@ export default function AddressAutocomplete({
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setActive((i) => Math.max(i - 1, 0));
-    } else if (e.key === "Enter" && open && active >= 0) {
+    } else if (e.key === "Enter" && open && active >= 0 && options[active]) {
       e.preventDefault();
       void choose(options[active]);
     } else if (e.key === "Escape") {
@@ -112,12 +120,14 @@ export default function AddressAutocomplete({
     }
   };
 
+  const provider = options.find((option) => option.source === "address")?.provider;
   const showList = open && (options.length > 0 || loading);
 
   return (
     <div ref={boxRef} className="relative">
       <input
         id={id}
+        required={required}
         value={value}
         onChange={(e) => {
           onChange(e.target.value);
@@ -137,6 +147,10 @@ export default function AddressAutocomplete({
         }`}
       />
 
+      <p className="mt-1 text-[11px] text-slate-500">
+        {provider === "google" ? "Suggestions by Google Maps. " : provider === "photon" ? <><a href="https://www.openstreetmap.org/copyright" className="underline">© OpenStreetMap contributors</a> · Photon. </> : null}
+        Select a suggestion and review the address, or enter it manually. Coverage varies.
+      </p>
       {showList && (
         <ul
           id={listId}

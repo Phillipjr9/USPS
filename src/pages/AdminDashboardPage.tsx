@@ -799,16 +799,16 @@ export default function AdminDashboardPage() {
                       <label htmlFor="from-address" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Street Address *</label>
                       <AddressAutocomplete
                         key={fromCountry}
-                        enabled={fromCountry === "US"}
+                        country={fromCountry}
                         id="from-address"
                         value={fromAddr}
                         onChange={setFromAddr}
                         invalid={Boolean(errors.fromAddr)}
                         onPick={(p) => {
                           setFromAddr(p.street || p.label);
-                          if (p.city) setFromCity(p.city);
-                          if (p.state) setFromState(p.state);
-                          if (p.zip) setFromZip(p.zip);
+                          setFromCity(p.city);
+                          setFromState(p.state);
+                          setFromZip(p.zip);
                         }}
                       />
                       {errors.fromAddr && <p className="text-xs text-red-600 mt-1">{errors.fromAddr}</p>}
@@ -856,7 +856,7 @@ export default function AdminDashboardPage() {
                       <label htmlFor="to-address" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Street Address *</label>
                       <AddressAutocomplete
                         key={toCountry}
-                        enabled={toCountry === "US"}
+                        country={toCountry}
                         id="to-address"
                         value={toAddr}
                         onChange={setToAddr}
@@ -864,9 +864,9 @@ export default function AdminDashboardPage() {
                         placeholder="456 Broadway Ave"
                         onPick={(p) => {
                           setToAddr(p.street || p.label);
-                          if (p.city) setToCity(p.city);
-                          if (p.state) setToState(p.state);
-                          if (p.zip) setToZip(p.zip);
+                          setToCity(p.city);
+                          setToState(p.state);
+                          setToZip(p.zip);
                         }}
                       />
                       {errors.toAddr && <p className="text-xs text-red-600 mt-1">{errors.toAddr}</p>}

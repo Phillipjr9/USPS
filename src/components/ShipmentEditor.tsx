@@ -1,4 +1,5 @@
 import { COUNTRIES, addressLabels, countryOf, normalizePostal, validPostal, validRegion, type CountryCode } from "../../shared/address";
+import AddressAutocomplete from "./AddressAutocomplete";
 import { useState } from "react";
 import { editShipment, type ShipmentRecord, type ShipmentAddress } from "../data/shipments";
 import { errorMessage } from "../lib/api";
@@ -54,11 +55,13 @@ export default function ShipmentEditor({ shipment, onSaved, onCancel }: {
       {([['name', 'Full name'], ['company', 'Company'], ['street', 'Street address'], ['city', 'City'], ['state', addressLabels(countryOf(value)).region], ['zip', addressLabels(countryOf(value)).postal]] as const).map(([key, label]) => (
         <div key={key}>
           <label htmlFor={`edit-${side}-${key}`} className="mb-1 block text-sm font-medium">{label}</label>
-          <input id={`edit-${side}-${key}`} autoFocus={side === "from" && key === "name"} required={key !== "company" && !(key === "state" && countryOf(value) === "GB")} value={value[key] || ""}
+          {key === "street" ? <AddressAutocomplete required key={countryOf(value)} id={`edit-${side}-${key}`} country={countryOf(value)} value={value.street}
+            onChange={(street) => set({ ...value, street })}
+            onPick={(suggestion) => set({ ...value, street: suggestion.street || suggestion.label, city: suggestion.city, state: suggestion.state, zip: suggestion.zip })} /> : <input id={`edit-${side}-${key}`} autoFocus={side === "from" && key === "name"} required={key !== "company" && !(key === "state" && countryOf(value) === "GB")} value={value[key] || ""}
             maxLength={key === "state" && countryOf(value) !== "GB" ? 2 : key === "zip" ? 10 : 200}
             pattern={key === "state" && countryOf(value) !== "GB" ? "[A-Z]{2}" : undefined}
             onChange={(event) => set({ ...value, [key]: key === "state" ? event.target.value.toUpperCase() : event.target.value })}
-            className="w-full rounded-md border border-slate-300 px-3 py-2 focus:border-usps-blue" />
+            className="w-full rounded-md border border-slate-300 px-3 py-2 focus:border-usps-blue" />}
         </div>
       ))}
     </fieldset>

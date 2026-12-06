@@ -267,8 +267,8 @@ optional and UK postcode formats are accepted. US ZIP and ZIP+4 are supported.
 Postcodes are normalized to uppercase and standard spacing by the forms.
 Country-aware validation also runs server-side for creation and editing.
 
-US address suggestions, ZIP city/state lookup and Post Office autofill are only
-active for US addresses. Sample details follow both selected countries and remain
+Street-address suggestions support all three selected countries. US ZIP
+city/state lookup and Post Office autofill remain US-only. Sample details follow both selected countries and remain
 permanently classified as TEST. History, CSV, print summaries and public tracking
 locations include the country when present. Audited address edits include country.
 
@@ -279,3 +279,34 @@ not a domestic transit promise. Country changes in the editor clear the old date
 prices/services remain unchanged by editing, so review them with the carrier.
 This is shipment record support, not international postage purchasing, customs
 processing, live carrier rates, or a guarantee of carrier service availability.
+
+
+## International address autocomplete
+
+`/api/address/suggest` accepts `country=US|CA|GB` for both text searches (`q`)
+and Google detail resolution (`placeId`); omitted country defaults to US for
+legacy clients. Both create and edit forms pass their independently selected
+sender/recipient countries. Picking a result fills the street, city, province
+or county, and postal code where the provider supplies them. Incomplete results
+must be reviewed and completed manually; country-format validation still applies.
+Autocomplete is not carrier deliverability verification.
+
+If `GOOGLE_MAPS_API_KEY` is configured on the server, Google Places (New) handles
+suggestions and selection details. Enable Places API (New) and billing in the
+Google project. The key is never included in browser code or API responses.
+Without the key, Photon uses OpenStreetMap data for country-filtered type-ahead
+search. Public Nominatim is no longer used for autocomplete. Photon is a public,
+best-effort service, not an SLA-backed or exhaustive address database; use a
+managed Google key or a separately provisioned service for high-volume production.
+
+Search starts after four characters and is debounced. Provider requests time out
+after five seconds. The UI ignores stale lookups/selections after a country or
+address change, filters cross-country results, and retains manual entry on empty
+results or provider failures. Street queries and selected place IDs are sent to
+the configured lookup provider; recipient names and other shipment data are not.
+No address query text is logged by the proxy. Provider attribution is shown when
+suggestions are displayed. No extra Vercel function or database migration is needed.
+
+Provider integrations are covered using mocked responses for both providers,
+including Canadian province codes and UK postal towns/counties. Live upstream
+coverage and credentials must be verified in the deployment environment.

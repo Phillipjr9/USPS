@@ -1,3 +1,4 @@
+import type { CountryCode } from "../../shared/address";
 import { LOCATIONS } from "../data/locations";
 
 /**
@@ -6,11 +7,13 @@ import { LOCATIONS } from "../data/locations";
  * Post Office suggestions come straight from the locations dataset, so they
  * are instant and work offline. Street-level suggestions come from our own
  * `/api/address/suggest` proxy, which keeps any geocoding key server-side and
- * falls back to OpenStreetMap when no key is configured.
+ * uses Photon (OpenStreetMap data) when no key is configured.
  */
 
 export interface AddressSuggestion {
   id: string;
+  country: CountryCode;
+  provider?: "google" | "photon";
   /** What the dropdown shows. */
   label: string;
   street: string;
@@ -37,6 +40,7 @@ export function postOfficeSuggestions(query: string, limit = 3): AddressSuggesti
     .slice(0, limit)
     .map((l) => ({
       id: `po-${l.id}`,
+      country: "US" as const,
       label: `${l.name} — ${l.street}, ${l.city}, ${l.state} ${l.zip}`,
       street: l.street,
       city: l.city,
@@ -49,33 +53,35 @@ export function postOfficeSuggestions(query: string, limit = 3): AddressSuggesti
 /** Street-level suggestions from the server proxy. Failures return []. */
 export async function addressSuggestions(
   query: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  country: CountryCode = "US"
 ): Promise<AddressSuggestion[]> {
   const q = query.trim();
   if (q.length < 4) return [];
   try {
-    const res = await fetch(`/api/address/suggest?q=${encodeURIComponent(q)}`, { signal });
+    const res = await fetch(`/api/address/suggest?q=${encodeURIComponent(q)}&country=${country}`, { signal });
     if (!res.ok) return [];
     const data = (await res.json()) as {
       suggestions?: Omit<AddressSuggestion, "source">[];
     };
-    return (data.suggestions ?? []).map((s) => ({ ...s, source: "address" as const }));
+    return (data.suggestions ?? []).filter((s) => s.country === country).map((s) => ({ ...s, source: "address" as const }));
   } catch {
     return [];
   }
 }
 
 /** Google returns only a place id up front; resolve the parts on selection. */
-export async function resolveSuggestion(s: AddressSuggestion): Promise<AddressSuggestion> {
-  if (s.source !== "address" || (s.city && s.state && s.zip)) return s;
+export async function resolveSuggestion(s: AddressSuggestion, country: CountryCode = "US"): Promise<AddressSuggestion | null> {
+  if (s.country !== country) return null;
+  if (s.source !== "address" || s.provider !== "google") return s;
   try {
-    const res = await fetch(`/api/address/suggest?placeId=${encodeURIComponent(s.id)}`);
-    if (!res.ok) return s;
+    const res = await fetch(`/api/address/suggest?placeId=${encodeURIComponent(s.id)}&country=${country}`);
+    if (!res.ok) return null;
     const data = (await res.json()) as { suggestion?: AddressSuggestion | null };
-    if (!data.suggestion) return s;
+    if (!data.suggestion || data.suggestion.country !== country) return null;
     return { ...data.suggestion, source: "address" };
   } catch {
-    return s;
+    return null;
   }
 }
 
