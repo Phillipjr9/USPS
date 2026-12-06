@@ -310,3 +310,24 @@ suggestions are displayed. No extra Vercel function or database migration is nee
 Provider integrations are covered using mocked responses for both providers,
 including Canadian province codes and UK postal towns/counties. Live upstream
 coverage and credentials must be verified in the deployment environment.
+
+## Public shipment lookup transport
+
+Browsers use `GET /api/delivery/:tracking` for shipment lookup. It invokes the
+same database-backed handler as the legacy `/api/track/:tracking` alias, which
+remains supported for older clients. Both paths are public read-only endpoints;
+tracking IDs come from the path, not query overrides. No new function is added.
+The distinct delivery URL avoids confusing parcel lookup with analytics paths
+in browser/network filters; it is not an alternate analytics collection route.
+
+The client bypasses cached lookup responses and retries at most once after a
+network interruption, timeout or transient 502/503/504 response. Each attempt
+has a ten-second timeout. Not-found/permission errors are not retried. Writes
+(including shipment creation) are never retried by this logic. Persistent errors
+are surfaced rather than falling back to local sample data or invented scans.
+
+A browser fetch rejection alone does not identify a root cause: offline access,
+a content blocker, a proxy, or a failed TLS connection can all cause it. If the
+problem persists after deploying, capture the affected tracking URL, browser,
+and failed request status/error from the browser Network panel. Never send
+session cookies, database URLs, passwords or authorization headers.

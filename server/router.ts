@@ -55,7 +55,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     } else if (resource === "shipments") {
       endpoint = shipment;
       req.query = { ...req.query, tracking: value };
-    } else if (resource === "track") {
+    } else if (resource === "delivery" || resource === "track") {
       endpoint = track;
       req.query = { ...req.query, tracking: value };
     }

@@ -209,7 +209,7 @@ async function storedShipment() {
 }
 async function publicLookup() {
   const req = request({}, "GET");
-  req.url = `/api/track/${TRACKING}`;
+  req.url = `/api/delivery/${TRACKING}`;
   req.query.tracking = TRACKING;
   const { res, result } = response();
   await apiHandler(req, res);
@@ -445,5 +445,31 @@ describe("international shipment persistence", () => {
     expect(result.result.code).toBe(400);
     expect(await query("select * from shipments")).toHaveLength(0);
     expect(await query("select * from admin_activity")).toHaveLength(0);
+  });
+});
+
+describe("new shipment public lookup routes", () => {
+  it("immediately finds a created shipment anonymously through the browser delivery URL and the legacy alias", async () => {
+    const create = await signedInRequest(newShipment());
+    create.method = "POST";
+    create.url = "/api/shipments";
+    const saved = response();
+    await apiHandler(create, saved.res);
+    expect(saved.result.code).toBe(201);
+    for (const path of ["delivery", "track"]) {
+      const lookup = request({}, "GET");
+      // No session cookie; path wins over a spoofed query parameter.
+      lookup.url = `/api/${path}/${TRACKING}`;
+      lookup.query.tracking = "not-the-created-number";
+      const found = response();
+      await apiHandler(lookup, found.res);
+      expect(found.result.code).toBe(200);
+      expect(found.result.body.shipment.tracking).toBe(saved.result.body.shipment.tracking);
+      expect(found.result.body.shipment.to).toEqual(newShipment().to);
+      expect(found.result.body.hold).toBeNull();
+      expect(found.result.headers["Cache-Control"]).toBe("no-store");
+    }
+    expect(await query("select * from shipments")).toHaveLength(1);
+    expect(await query("select * from admin_activity where action = 'shipment.created'")).toHaveLength(1);
   });
 });
