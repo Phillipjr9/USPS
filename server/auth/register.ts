@@ -9,6 +9,8 @@ import {
   type DbUser,
 } from "../_auth.js";
 
+import { allowAuthAttempt } from "../_rateLimit.js";
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "POST") {
     res.status(405).json({ error: "Method not allowed." });
@@ -19,12 +21,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     await ensureSchema();
 
     const body = (req.body ?? {}) as Record<string, string>;
-    const firstName = (body.firstName ?? "").trim();
-    const lastName = (body.lastName ?? "").trim();
-    const email = (body.email ?? "").trim().toLowerCase();
-    const phone = (body.phone ?? "").trim();
-    const password = body.password ?? "";
+    const firstName = typeof body.firstName === "string" ? body.firstName.trim() : "";
+    const lastName = typeof body.lastName === "string" ? body.lastName.trim() : "";
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const phone = typeof body.phone === "string" ? body.phone.trim() : "";
+    const password = typeof body.password === "string" ? body.password : "";
 
+    if (firstName.length > 100 || lastName.length > 100 || phone.length > 50 || email.length > 254 || password.length > 128) {
+      return void res.status(400).json({ error: "One or more fields are too long." });
+    }
     if (!firstName) return void res.status(400).json({ error: "First name is required." });
     if (!lastName) return void res.status(400).json({ error: "Last name is required." });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -34,19 +39,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return void res.status(400).json({ error: "Password must be at least 8 characters." });
     }
 
-    // A deployment always has the bootstrap administrator, so this only makes
-    // a new sign-up an admin if that account was removed or renamed.
-    const admins = await query<{ count: string }>(
-      `select count(*)::text as count from users where role = 'admin'`
-    );
-    const needsAdmin = admins[0]?.count === "0";
+    if (!(await allowAuthAttempt(req, res, "register", email))) return;
 
+    // Public registration must never grant administrator privileges.
     const inserted = await query<DbUser>(
       `insert into users (email, first_name, last_name, phone, password_hash, role)
        values ($1, $2, $3, $4, $5, $6)
        on conflict (email) do nothing
        returning id, email, first_name, last_name, phone, role, created_at`,
-      [email, firstName, lastName, phone, hashPassword(password), needsAdmin ? "admin" : "customer"]
+      [email, firstName, lastName, phone, hashPassword(password), "customer"]
     );
 
     if (inserted.length === 0) {

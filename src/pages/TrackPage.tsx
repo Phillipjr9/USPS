@@ -13,8 +13,7 @@ import {
   Mail,
   MessageSquare,
 } from "lucide-react";
-import { mockTracking } from "../data/content";
-import { lookupTracking } from "../lib/trackingLookup";
+import { lookupTracking, type TrackingResult } from "../lib/trackingLookup";
 import { errorMessage } from "../lib/api";
 import {
   inspectTracking,
@@ -357,7 +356,7 @@ function TrackingResult({
   onReset,
   onCopied,
 }: {
-  result: ReturnType<typeof mockTracking>;
+  result: TrackingResult;
   onReset: () => void;
   onCopied: () => void;
 }) {
@@ -546,7 +545,7 @@ function TrackingResult({
 export default function TrackPage() {
   const [num, setNum] = useState("");
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<ReturnType<typeof mockTracking> | null>(null);
+  const [result, setResult] = useState<TrackingResult | null>(null);
   const [tab, setTab] = useState<"tracking" | "faqs">("tracking");
   const [toast, setToast] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);

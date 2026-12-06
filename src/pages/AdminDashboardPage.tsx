@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { COUNTRIES, addressLabels, normalizePostal, validPostal, validRegion, type CountryCode } from "../../shared/address";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Package,
@@ -24,11 +25,17 @@ import {
   Users,
   Trash2,
   SlidersHorizontal,
+  Shuffle,
+  Pencil,
 } from "lucide-react";
+import AdminActivityLog from "../components/AdminActivityLog";
+import ShipmentEditor from "../components/ShipmentEditor";
+import TestShipmentBadge from "../components/TestShipmentBadge";
 import PageHeader from "../components/PageHeader";
 import AdminCustomersTab from "../components/AdminCustomersTab";
 import { calcPostage } from "../data/content";
 import { formatTrackingNumber, generateTrackingNumber, inspectTracking } from "../data/tracking";
+import { generateSampleShipment } from "../data/sampleShipment";
 import AddressAutocomplete from "../components/AddressAutocomplete";
 import { LOCATIONS } from "../data/locations";
 import { expectedDelivery, formatEta, transitWindow } from "../data/eta";
@@ -103,7 +110,7 @@ function priceFor(service: string, fromZip: string, toZip: string, lbs: number):
 /* ---------------- component ---------------- */
 
 export default function AdminDashboardPage() {
-  const [activeTab, setActiveTab] = useState<"create" | "history" | "holds" | "customers">("create");
+  const [activeTab, setActiveTab] = useState<"create" | "history" | "holds" | "customers" | "activity">("create");
   const shipments = useShipments();
 
   // holds & stops
@@ -124,6 +131,8 @@ export default function AdminDashboardPage() {
     HOLD_REASONS.find((r) => r.category === HOLD_CATEGORIES[0])?.code ?? HOLD_REASONS[0].code
   );
   const [holdNotes, setHoldNotes] = useState("");
+  const [customHoldReason, setCustomHoldReason] = useState("");
+  const [placingHold, setPlacingHold] = useState(false);
   const [holdMsg, setHoldMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [holdQuery, setHoldQuery] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
@@ -147,6 +156,12 @@ export default function AdminDashboardPage() {
 
   const adminEmail = user?.email ?? "";
 
+  const [fromCountry, setFromCountry] = useState<CountryCode>("US");
+  const [toCountry, setToCountry] = useState<CountryCode>("US");
+  const international = fromCountry !== "US" || toCountry !== "US";
+  const [internationalPrice, setInternationalPrice] = useState("");
+  const [internationalEta, setInternationalEta] = useState("");
+
   // form state
   const [fromName, setFromName] = useState("");
   const [fromCompany, setFromCompany] = useState("");
@@ -160,10 +175,13 @@ export default function AdminDashboardPage() {
   const [toCity, setToCity] = useState("");
   const [toState, setToState] = useState("");
   const [toZip, setToZip] = useState("");
+  const latestAddress = useRef({ fromCountry, toCountry, fromZip, toZip });
+  latestAddress.current = { fromCountry, toCountry, fromZip, toZip };
   const [weight, setWeight] = useState("1");
   const [service, setService] = useState<string>(SERVICES[2].name);
   const [errors, setErrors] = useState<FormErrors>({});
   const [created, setCreated] = useState<Shipment | null>(null);
+  const [sampleGenerated, setSampleGenerated] = useState(false);
   /**
    * The number is issued up front: the label is decided before the shipment
    * exists, and this exact value is what gets stored.
@@ -174,37 +192,64 @@ export default function AdminDashboardPage() {
     setService(name);
     setTrackingPreview(generateTrackingNumber(name));
   };
+  const generateDetails = () => {
+    const hasDetails = [fromName, fromCompany, fromAddr, fromCity, fromState, fromZip,
+      toName, toCompany, toAddr, toCity, toState, toZip].some((value) => value.trim()) || weight !== "1";
+    if (hasDetails && !window.confirm("Replace the current sender, recipient, weight and tracking number with fictional test details?")) return;
+    const sample = generateSampleShipment(service, fromCountry, toCountry);
+    setFromName(sample.from.name);
+    setFromCompany(sample.from.company);
+    setFromAddr(sample.from.street);
+    setFromCity(sample.from.city);
+    setFromState(sample.from.state);
+    setFromZip(sample.from.zip);
+    setToName(sample.to.name);
+    setToCompany(sample.to.company);
+    setToAddr(sample.to.street);
+    setToCity(sample.to.city);
+    setToState(sample.to.state);
+    setToZip(sample.to.zip);
+    setWeight(String(sample.weightLbs));
+    setTrackingPreview(sample.tracking);
+    setErrors({});
+    setActionError(null);
+    setSampleGenerated(true);
+  };
   const etaPreview = useMemo(() => expectedDelivery(service), [service, trackingPreview]);
 
   // history state
   const [query, setQuery] = useState("");
+  const [testFilter, setTestFilter] = useState("business");
+  const [editingShipment, setEditingShipment] = useState<Shipment | null>(null);
+  const [editSuccess, setEditSuccess] = useState("");
+  const businessShipments = useMemo(() => shipments.filter((shipment) => !shipment.isTest), [shipments]);
   const [statusFilter, setStatusFilter] = useState<string>("All");
   const [serviceFilter, setServiceFilter] = useState<string>("All");
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "price">("newest");
 
   const lbs = parseFloat(weight) || 0;
   const estimate = useMemo(() => {
-    if (fromZip.length === 5 && toZip.length === 5 && lbs > 0) {
+    if (!international && validPostal(fromZip, "US") && validPostal(toZip, "US") && lbs > 0) {
       return priceFor(service, fromZip, toZip, lbs);
     }
     return null;
-  }, [fromZip, toZip, lbs, service]);
+  }, [fromZip, toZip, lbs, service, international]);
 
   const stats = useMemo(() => {
-    const total = shipments.length;
-    const spend = shipments.reduce((s, x) => s + x.price, 0);
-    const delivered = shipments.filter((s) => s.status === "Delivered").length;
-    const moving = shipments.filter((s) => s.status === "In Transit" || s.status === "Out for Delivery").length;
+    const total = businessShipments.length;
+    const spend = businessShipments.reduce((s, x) => s + x.price, 0);
+    const delivered = businessShipments.filter((s) => s.status === "Delivered").length;
+    const moving = businessShipments.filter((s) => s.status === "In Transit" || s.status === "Out for Delivery").length;
     return { total, spend, delivered, moving };
-  }, [shipments]);
+  }, [businessShipments]);
 
   const byService = useMemo(() => {
     return SERVICES.map((svc) => ({
       name: svc.name,
-      count: shipments.filter((s) => s.service === svc.name).length,
+      count: businessShipments.filter((s) => s.service === svc.name).length,
       color: svc.color,
     }));
-  }, [shipments]);
+  }, [businessShipments]);
   const maxServiceCount = Math.max(1, ...byService.map((s) => s.count));
 
   const filtered = useMemo(() => {
@@ -219,24 +264,25 @@ export default function AdminDashboardPage() {
         s.createdBy.toLowerCase().includes(q);
       const matchesS = statusFilter === "All" || s.status === statusFilter;
       const matchesSvc = serviceFilter === "All" || s.service === serviceFilter;
-      return matchesQ && matchesS && matchesSvc;
+      return matchesQ && matchesS && matchesSvc && (testFilter === "all" || (testFilter === "test" ? !!s.isTest : !s.isTest));
     });
     const sorted = [...rows];
     if (sortBy === "newest") sorted.sort((a, b) => b.createdAt - a.createdAt);
     else if (sortBy === "oldest") sorted.sort((a, b) => a.createdAt - b.createdAt);
     else sorted.sort((a, b) => b.price - a.price);
     return sorted;
-  }, [shipments, query, statusFilter, serviceFilter, sortBy]);
+  }, [shipments, query, statusFilter, serviceFilter, sortBy, testFilter]);
 
   /** ZIP → city/state so the row fills itself once five digits are in. */
   const fillCityStateFromZip = async (
     zip: string,
+    side: "from" | "to",
     setCity: (v: string) => void,
     setSt: (v: string) => void
   ) => {
     if (zip.length !== 5) return;
     const hit = await zipToCityState(zip);
-    if (!hit) return;
+    if (!hit || latestAddress.current[`${side}Country`] !== "US" || latestAddress.current[`${side}Zip`].slice(0, 5) !== zip) return;
     setCity(hit.city);
     setSt(hit.state);
   };
@@ -246,15 +292,16 @@ export default function AdminDashboardPage() {
     if (!fromName.trim()) e.fromName = "Sender name is required";
     if (!fromAddr.trim()) e.fromAddr = "Street address is required";
     if (!fromCity.trim()) e.fromCity = "City is required";
-    if (!fromState.trim()) e.fromState = "State is required";
-    if (!/^\d{5}$/.test(fromZip)) e.fromZip = "Enter a valid 5-digit ZIP";
+    if (!validRegion(fromState.trim().toUpperCase(), fromCountry)) e.fromState = "Enter a valid state / province code";
+    if (!validPostal(fromZip, fromCountry)) e.fromZip = `Enter a valid ${addressLabels(fromCountry).postal} (e.g. ${addressLabels(fromCountry).example})`;
     if (!toName.trim()) e.toName = "Recipient name is required";
     if (!toAddr.trim()) e.toAddr = "Street address is required";
     if (!toCity.trim()) e.toCity = "City is required";
-    if (!toState.trim()) e.toState = "State is required";
-    if (!/^\d{5}$/.test(toZip)) e.toZip = "Enter a valid 5-digit ZIP";
+    if (!validRegion(toState.trim().toUpperCase(), toCountry)) e.toState = "Enter a valid state / province code";
+    if (!validPostal(toZip, toCountry)) e.toZip = `Enter a valid ${addressLabels(toCountry).postal} (e.g. ${addressLabels(toCountry).example})`;
     if (lbs < 0.1 || lbs > 70) e.weight = "Weight must be 0.1–70 lbs";
     if (service.includes("First-Class") && lbs > 0.8) e.weight = "First-Class Mail® packages must weigh 13 oz (0.8 lbs) or less";
+    if (international && (!internationalPrice.trim() || !Number.isFinite(Number(internationalPrice)) || Number(internationalPrice) < 0 || Number(internationalPrice) > 999999.99)) e.price = "Enter the confirmed shipping charge in USD";
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -262,30 +309,34 @@ export default function AdminDashboardPage() {
   const createLabel = async () => {
     if (!validate()) return;
     setActionError(null);
-    const p = priceFor(service, fromZip, toZip, lbs);
+    const price = international ? Number(internationalPrice) : priceFor(service, fromZip, toZip, lbs).price;
     let shipment: ShipmentRecord;
     try {
       shipment = await createShipment({
         service,
         tracking: trackingPreview,
+        isTest: sampleGenerated,
         from: {
+          country: fromCountry,
           name: fromName.trim(),
           company: fromCompany.trim(),
           street: fromAddr.trim(),
           city: fromCity.trim(),
-          state: fromState.toUpperCase(),
-          zip: fromZip,
+          state: fromState.trim().toUpperCase(),
+          zip: normalizePostal(fromZip, fromCountry),
         },
         to: {
+          country: toCountry,
           name: toName.trim(),
           company: toCompany.trim(),
           street: toAddr.trim(),
           city: toCity.trim(),
-          state: toState.toUpperCase(),
-          zip: toZip,
+          state: toState.trim().toUpperCase(),
+          zip: normalizePostal(toZip, toCountry),
         },
         weightLbs: lbs,
-        price: p.price,
+        price,
+        ...(international ? { eta: internationalEta ? new Date(`${internationalEta}T12:00:00`).getTime() : null } : {}),
         createdBy: adminEmail,
       });
     } catch (err) {
@@ -293,6 +344,7 @@ export default function AdminDashboardPage() {
       return;
     }
     setCreated(shipment);
+    if (shipment.isTest) setTestFilter("test");
     setTrackingPreview(generateTrackingNumber(service));
     setActiveTab("create");
   };
@@ -322,22 +374,25 @@ export default function AdminDashboardPage() {
   };
 
   const resetForm = () => {
+    setFromCountry("US"); setToCountry("US"); setInternationalPrice(""); setInternationalEta("");
     setFromName(""); setFromCompany(""); setFromAddr(""); setFromCity(""); setFromState(""); setFromZip("");
     setToName(""); setToCompany(""); setToAddr(""); setToCity(""); setToState(""); setToZip("");
     setWeight("1");
     setService(SERVICES[2].name);
     setErrors({});
+    setSampleGenerated(false);
+    setTrackingPreview(generateTrackingNumber(SERVICES[2].name));
     setCreated(null);
   };
 
   const exportCsv = () => {
     // Exports the current view — search, status and service filters included.
     const header =
-      "Tracking Number,Service,From,To,Ship Date,Est. Delivery,Status,Weight,Price,Created By\n";
+      "Tracking Number,Service,From,To,Ship Date,Est. Delivery,Status,Weight,Price,Created By,Test Shipment\n";
     const rows = filtered
       .map(
         (s) =>
-          `"${s.tracking}","${s.service}","${cityLine(s.from)}","${cityLine(s.to)}","${s.date}","${formatEta(s.eta ?? expectedDelivery(s.service, s.createdAt))}","${s.status}","${s.weightLbs.toFixed(1)} lbs","$${s.price.toFixed(2)}","${s.createdBy}"`
+          `"${s.tracking}","${s.service}","${cityLine(s.from)}","${cityLine(s.to)}","${s.date}","${(s.eta ? formatEta(s.eta) : "Pending")}","${s.status}","${s.weightLbs.toFixed(1)} lbs","$${s.price.toFixed(2)}","${s.createdBy}","${s.isTest ? "TEST" : "Business"}"`
       )
       .join("\n");
     const blob = new Blob([header + rows], { type: "text/csv" });
@@ -350,14 +405,22 @@ export default function AdminDashboardPage() {
   };
 
   const submitHold = async () => {
+    if (placingHold) return;
     setHoldMsg(null);
+    if (holdReason === "CUSTOM" && !customHoldReason.trim()) {
+      setHoldMsg({ type: "error", text: "Enter your custom hold reason." });
+      return;
+    }
+    setPlacingHold(true);
     const result = await placeHold({
       tracking: holdTracking,
       action: holdAction,
       reasonCode: holdReason,
+      customReason: customHoldReason.trim(),
       notes: holdNotes,
       createdBy: adminEmail,
     });
+    setPlacingHold(false);
     if (!result.ok) {
       setHoldMsg({ type: "error", text: result.error ?? "Unable to place the hold." });
       return;
@@ -368,6 +431,7 @@ export default function AdminDashboardPage() {
     });
     setHoldTracking("");
     setHoldNotes("");
+    setCustomHoldReason("");
   };
 
   const doRelease = async (id: string) => {
@@ -462,6 +526,7 @@ export default function AdminDashboardPage() {
           </div>
         </div>
 
+        <p className="mb-3 text-sm text-slate-500">Business totals exclude TEST shipments. {shipments.length - businessShipments.length} test shipment(s) can be found using the history filter.</p>
         {/* ===== Stats row ===== */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
           {[
@@ -469,7 +534,7 @@ export default function AdminDashboardPage() {
             { icon: DollarSign, label: "Total Postage Spend", value: `$${stats.spend.toFixed(2)}`, sub: "all time", tint: "bg-usps-gold/15 text-usps-darker" },
             { icon: CheckCircle2, label: "Delivered", value: stats.delivered, sub: `${stats.total ? Math.round((stats.delivered / stats.total) * 100) : 0}% success`, tint: "bg-green-600/10 text-green-700" },
             { icon: Truck, label: "In Transit", value: stats.moving, sub: "moving now", tint: "bg-usps-red/10 text-usps-red" },
-            { icon: ShieldAlert, label: "On Hold / Stopped", value: activeHolds.length, sub: "admin actions", tint: "bg-amber-500/15 text-amber-700" },
+            { icon: ShieldAlert, label: "On Hold / Stopped", value: activeHolds.filter((hold) => businessShipments.some((shipment) => normalizeTracking(shipment.tracking) === hold.tracking)).length, sub: "admin actions", tint: "bg-amber-500/15 text-amber-700" },
           ].map((c) => (
             <div key={c.label} className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 flex items-center gap-4">
               <span className={`shrink-0 h-11 w-11 rounded-xl flex items-center justify-center ${c.tint}`}>
@@ -524,6 +589,11 @@ export default function AdminDashboardPage() {
           </button>
         </div>
 
+        <button type="button" onClick={() => setActiveTab("activity")} className="mb-6 inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-6 py-3 text-sm font-bold text-usps-blue">
+          <Activity className="h-4 w-4" /> Admin Activity Log
+        </button>
+        {activeTab === "activity" && <AdminActivityLog />}
+
         {/* ===== CREATE LABEL TAB ===== */}
         {activeTab === "create" && (
           <div className="grid lg:grid-cols-3 gap-8">
@@ -535,7 +605,7 @@ export default function AdminDashboardPage() {
                   <div className="no-print bg-green-50 border border-green-200 rounded-2xl p-5 flex items-center gap-3">
                     <CheckCircle2 className="h-6 w-6 text-green-600 shrink-0" />
                     <div>
-                      <p className="font-bold text-green-900">Shipment created — label ready!</p>
+                      <p className="font-bold text-green-900">Shipment created — label ready! {created.isTest && <TestShipmentBadge />}</p>
                       <p className="text-sm text-green-700">Tracking number {created.tracking} has been added to your shipment history.</p>
                     </div>
                   </div>
@@ -543,7 +613,7 @@ export default function AdminDashboardPage() {
                   {/* printable label */}
                   <div className="print-label bg-white rounded-2xl shadow-sm border-2 border-slate-300 overflow-hidden">
                     <div className="bg-usps-darker px-6 py-3 flex items-center justify-between">
-                      <p className="text-white font-black tracking-wide">USPS® SHIPPING LABEL</p>
+                      <p className="text-white font-black tracking-wide">{created.isTest ? "TEST SHIPMENT — NOT FOR DISPATCH" : "USPS® SHIPPING LABEL"}</p>
                       <p className="text-usps-gold text-xs font-bold">{created.service}</p>
                     </div>
                     <div className="p-6 grid md:grid-cols-2 gap-6">
@@ -587,7 +657,7 @@ export default function AdminDashboardPage() {
                         </div>
                         <div className="bg-green-50 rounded-lg p-3">
                           <p className="text-[10px] font-bold uppercase tracking-wider text-green-700">Est. Delivery</p>
-                          <p className="font-bold text-green-900">{formatEta(created.eta ?? expectedDelivery(created.service, created.createdAt))}</p>
+                          <p className="font-bold text-green-900">{(created.eta ? formatEta(created.eta) : "Pending")}</p>
                         </div>
                         <div className="bg-slate-50 rounded-lg p-3">
                           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Postage</p>
@@ -649,10 +719,39 @@ export default function AdminDashboardPage() {
                     <Package className="h-5 w-5 text-usps-blue" /> Create a Shipment
                   </h3>
 
+                  <div className="rounded-xl border border-dashed border-usps-blue/30 bg-usps-light p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="max-w-md">
+                        <p className="text-sm font-bold text-usps-darker">Need a full test shipment?</p>
+                        <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                          Fill sender, recipient, companies, addresses, weight and tracking in one click.
+                          Your selected service is kept; price and estimated delivery update automatically.
+                        </p>
+                      </div>
+                      <button type="button" onClick={generateDetails}
+                        className="inline-flex items-center gap-2 rounded-lg bg-usps-blue px-4 py-3 text-sm font-bold text-white hover:bg-usps-dark">
+                        <Shuffle className="h-4 w-4" /> Generate full details
+                      </button>
+                    </div>
+                    <p className="mt-3 text-xs text-slate-600">Fictional test data only. No postage is purchased and nothing is saved until you select Create Shipment.</p>
+                    {sampleGenerated && (
+                      <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                        Test details generated — review and edit below. These are not verified delivery addresses or carrier-issued tracking numbers.
+                        Saving will add this test shipment to your database and make it findable on this site's tracker.
+                      </p>
+                    )}
+                  </div>
+
                   {/* From */}
                   <div>
                     <p className="text-sm font-bold text-usps-darker mb-3 flex items-center gap-2"><MapPin className="h-4 w-4 text-usps-blue" /> Sender Address</p>
 
+                    <div className="mb-4">
+                      <label htmlFor="from-country" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Sender country</label>
+                      <select id="from-country" value={fromCountry} onChange={(e) => { setFromCountry(e.target.value as CountryCode); setFromState(""); setFromZip(""); setInternationalPrice(""); setInternationalEta(""); setErrors({}); }} className="mt-1 w-full rounded-md border-2 border-slate-300 px-4 py-3 text-sm">
+                        {Object.entries(COUNTRIES).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+                      </select>
+                    </div>
                     {/* Origin location — fills the sender block from a real Post Office */}
                     <div className="mb-4">
                       <label htmlFor="from-location" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -660,6 +759,7 @@ export default function AdminDashboardPage() {
                       </label>
                       <div className="relative">
                         <select
+                          disabled={fromCountry !== "US"}
                           id="from-location"
                           value=""
                           onChange={(e) => {
@@ -686,45 +786,47 @@ export default function AdminDashboardPage() {
 
                     <div className="grid md:grid-cols-2 gap-4">
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Full Name *</label>
-                        <input value={fromName} onChange={(e) => setFromName(e.target.value)} placeholder="John Smith" className={`mt-1 ${inputCls(errors.fromName)}`} />
+                        <label htmlFor="from-name" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Full Name *</label>
+                        <input id="from-name" value={fromName} onChange={(e) => setFromName(e.target.value)} placeholder="John Smith" className={`mt-1 ${inputCls(errors.fromName)}`} />
                         {errors.fromName && <p className="text-xs text-red-600 mt-1">{errors.fromName}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Company (optional)</label>
-                        <input value={fromCompany} onChange={(e) => setFromCompany(e.target.value)} placeholder="Company name (optional)" className="mt-1 w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors" />
+                        <label htmlFor="from-company" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Company (optional)</label>
+                        <input id="from-company" value={fromCompany} onChange={(e) => setFromCompany(e.target.value)} placeholder="Company name (optional)" className="mt-1 w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors" />
                       </div>
                     </div>
                     <div className="mt-4">
                       <label htmlFor="from-address" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Street Address *</label>
                       <AddressAutocomplete
+                        key={fromCountry}
+                        country={fromCountry}
                         id="from-address"
                         value={fromAddr}
                         onChange={setFromAddr}
                         invalid={Boolean(errors.fromAddr)}
                         onPick={(p) => {
                           setFromAddr(p.street || p.label);
-                          if (p.city) setFromCity(p.city);
-                          if (p.state) setFromState(p.state);
-                          if (p.zip) setFromZip(p.zip);
+                          setFromCity(p.city);
+                          setFromState(p.state);
+                          setFromZip(p.zip);
                         }}
                       />
                       {errors.fromAddr && <p className="text-xs text-red-600 mt-1">{errors.fromAddr}</p>}
                     </div>
                     <div className="grid md:grid-cols-3 gap-4 mt-4">
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">City *</label>
-                        <input value={fromCity} onChange={(e) => setFromCity(e.target.value)} placeholder="New York" className={`mt-1 ${inputCls(errors.fromCity)}`} />
+                        <label htmlFor="from-city" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">City *</label>
+                        <input id="from-city" value={fromCity} onChange={(e) => setFromCity(e.target.value)} placeholder="New York" className={`mt-1 ${inputCls(errors.fromCity)}`} />
                         {errors.fromCity && <p className="text-xs text-red-600 mt-1">{errors.fromCity}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">State *</label>
-                        <input value={fromState} onChange={(e) => setFromState(e.target.value)} placeholder="NY" maxLength={2} className={`mt-1 ${inputCls(errors.fromState)} uppercase`} />
+                        <label htmlFor="from-state" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{addressLabels(fromCountry).region}</label>
+                        <input id="from-state" value={fromState} onChange={(e) => setFromState(e.target.value)} placeholder={fromCountry === "CA" ? "ON" : fromCountry === "GB" ? "Optional" : "NY"} maxLength={fromCountry === "GB" ? 200 : 2} className={`mt-1 ${inputCls(errors.fromState)} uppercase`} />
                         {errors.fromState && <p className="text-xs text-red-600 mt-1">{errors.fromState}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">ZIP Code *</label>
-                        <input value={fromZip} onChange={(e) => setFromZip(e.target.value.replace(/\D/g, "").slice(0, 5))} onBlur={() => void fillCityStateFromZip(fromZip, setFromCity, setFromState)} placeholder="10001" inputMode="numeric" className={`mt-1 ${inputCls(errors.fromZip)} font-mono`} />
+                        <label htmlFor="from-zip" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{addressLabels(fromCountry).postal} *</label>
+                        <input id="from-zip" value={fromZip} onChange={(e) => setFromZip(e.target.value.toUpperCase().slice(0, 10))} onBlur={() => { setFromZip(normalizePostal(fromZip, fromCountry)); if (fromCountry === "US") void fillCityStateFromZip(fromZip.slice(0, 5), "from", setFromCity, setFromState); }} placeholder={addressLabels(fromCountry).example} inputMode={fromCountry === "US" ? "numeric" : "text"} className={`mt-1 ${inputCls(errors.fromZip)} font-mono`} />
                         {errors.fromZip && <p className="text-xs text-red-600 mt-1">{errors.fromZip}</p>}
                       </div>
                     </div>
@@ -733,20 +835,28 @@ export default function AdminDashboardPage() {
                   {/* To */}
                   <div className="border-t border-slate-200 pt-6">
                     <p className="text-sm font-bold text-usps-darker mb-3 flex items-center gap-2"><MapPin className="h-4 w-4 text-usps-red" /> Recipient Address</p>
+                    <div className="mb-4">
+                      <label htmlFor="to-country" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Recipient country</label>
+                      <select id="to-country" value={toCountry} onChange={(e) => { setToCountry(e.target.value as CountryCode); setToState(""); setToZip(""); setInternationalPrice(""); setInternationalEta(""); setErrors({}); }} className="mt-1 w-full rounded-md border-2 border-slate-300 px-4 py-3 text-sm">
+                        {Object.entries(COUNTRIES).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+                      </select>
+                    </div>
                     <div className="grid md:grid-cols-2 gap-4">
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Full Name *</label>
-                        <input value={toName} onChange={(e) => setToName(e.target.value)} placeholder="Jane Doe" className={`mt-1 ${inputCls(errors.toName)}`} />
+                        <label htmlFor="to-name" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Full Name *</label>
+                        <input id="to-name" value={toName} onChange={(e) => setToName(e.target.value)} placeholder="Jane Doe" className={`mt-1 ${inputCls(errors.toName)}`} />
                         {errors.toName && <p className="text-xs text-red-600 mt-1">{errors.toName}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Company (optional)</label>
-                        <input value={toCompany} onChange={(e) => setToCompany(e.target.value)} placeholder="Company name (optional)" className="mt-1 w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors" />
+                        <label htmlFor="to-company" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Company (optional)</label>
+                        <input id="to-company" value={toCompany} onChange={(e) => setToCompany(e.target.value)} placeholder="Company name (optional)" className="mt-1 w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors" />
                       </div>
                     </div>
                     <div className="mt-4">
                       <label htmlFor="to-address" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Street Address *</label>
                       <AddressAutocomplete
+                        key={toCountry}
+                        country={toCountry}
                         id="to-address"
                         value={toAddr}
                         onChange={setToAddr}
@@ -754,27 +864,27 @@ export default function AdminDashboardPage() {
                         placeholder="456 Broadway Ave"
                         onPick={(p) => {
                           setToAddr(p.street || p.label);
-                          if (p.city) setToCity(p.city);
-                          if (p.state) setToState(p.state);
-                          if (p.zip) setToZip(p.zip);
+                          setToCity(p.city);
+                          setToState(p.state);
+                          setToZip(p.zip);
                         }}
                       />
                       {errors.toAddr && <p className="text-xs text-red-600 mt-1">{errors.toAddr}</p>}
                     </div>
                     <div className="grid md:grid-cols-3 gap-4 mt-4">
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">City *</label>
-                        <input value={toCity} onChange={(e) => setToCity(e.target.value)} placeholder="Los Angeles" className={`mt-1 ${inputCls(errors.toCity)}`} />
+                        <label htmlFor="to-city" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">City *</label>
+                        <input id="to-city" value={toCity} onChange={(e) => setToCity(e.target.value)} placeholder="Los Angeles" className={`mt-1 ${inputCls(errors.toCity)}`} />
                         {errors.toCity && <p className="text-xs text-red-600 mt-1">{errors.toCity}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">State *</label>
-                        <input value={toState} onChange={(e) => setToState(e.target.value)} placeholder="CA" maxLength={2} className={`mt-1 ${inputCls(errors.toState)} uppercase`} />
+                        <label htmlFor="to-state" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{addressLabels(toCountry).region}</label>
+                        <input id="to-state" value={toState} onChange={(e) => setToState(e.target.value)} placeholder={toCountry === "CA" ? "ON" : toCountry === "GB" ? "Optional" : "NY"} maxLength={toCountry === "GB" ? 200 : 2} className={`mt-1 ${inputCls(errors.toState)} uppercase`} />
                         {errors.toState && <p className="text-xs text-red-600 mt-1">{errors.toState}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">ZIP Code *</label>
-                        <input value={toZip} onChange={(e) => setToZip(e.target.value.replace(/\D/g, "").slice(0, 5))} onBlur={() => void fillCityStateFromZip(toZip, setToCity, setToState)} placeholder="90210" inputMode="numeric" className={`mt-1 ${inputCls(errors.toZip)} font-mono`} />
+                        <label htmlFor="to-zip" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{addressLabels(toCountry).postal} *</label>
+                        <input id="to-zip" value={toZip} onChange={(e) => setToZip(e.target.value.toUpperCase().slice(0, 10))} onBlur={() => { setToZip(normalizePostal(toZip, toCountry)); if (toCountry === "US") void fillCityStateFromZip(toZip.slice(0, 5), "to", setToCity, setToState); }} placeholder={addressLabels(toCountry).example} inputMode={toCountry === "US" ? "numeric" : "text"} className={`mt-1 ${inputCls(errors.toZip)} font-mono`} />
                         {errors.toZip && <p className="text-xs text-red-600 mt-1">{errors.toZip}</p>}
                       </div>
                     </div>
@@ -785,14 +895,14 @@ export default function AdminDashboardPage() {
                     <p className="text-sm font-bold text-usps-darker mb-3 flex items-center gap-2"><Truck className="h-4 w-4 text-usps-blue" /> Package & Service</p>
                     <div className="grid md:grid-cols-2 gap-4">
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Weight (lbs) *</label>
-                        <input type="number" min={0.1} max={70} step={0.1} value={weight} onChange={(e) => setWeight(e.target.value)} className={`mt-1 ${inputCls(errors.weight)}`} />
+                        <label htmlFor="shipment-weight" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Weight (lbs) *</label>
+                        <input id="shipment-weight" type="number" min={0.1} max={70} step={0.1} value={weight} onChange={(e) => setWeight(e.target.value)} className={`mt-1 ${inputCls(errors.weight)}`} />
                         {errors.weight && <p className="text-xs text-red-600 mt-1">{errors.weight}</p>}
                       </div>
                       <div>
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Service *</label>
+                        <label htmlFor="shipment-service" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Service *</label>
                         <div className="relative">
-                          <select value={service} onChange={(e) => chooseService(e.target.value)} className="mt-1 w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors bg-white appearance-none">
+                          <select id="shipment-service" value={service} onChange={(e) => chooseService(e.target.value)} className="mt-1 w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors bg-white appearance-none">
                             {SERVICES.map((s) => (
                               <option key={s.name} value={s.name}>{s.name}</option>
                             ))}
@@ -809,7 +919,7 @@ export default function AdminDashboardPage() {
                         {estimate ? (
                           <span>Live estimate · Zone {estimate.zone} · {estimate.time}</span>
                         ) : (
-                          <span>Enter valid 5-digit origin & destination ZIPs for a live price estimate</span>
+                          <span>{international ? "International pricing: enter the confirmed charge below" : "Enter origin & destination ZIPs for a domestic price estimate"}</span>
                         )}
                       </div>
                       <p className="font-black text-xl text-usps-blue">{estimate ? `$${estimate.price.toFixed(2)}` : "—"}</p>
@@ -833,10 +943,19 @@ export default function AdminDashboardPage() {
                         {trackingPreview}
                       </p>
                       <p className="mt-1.5 text-[12.5px] text-slate-600">
-                        <span className="font-bold text-slate-800">Expected delivery {formatEta(etaPreview)}</span>
-                        <span className="text-slate-400"> · {transitWindow(service).label} from today</span>
+                        <span className="font-bold text-slate-800">{international ? "International delivery estimate: enter a carrier-confirmed date below, or leave pending." : `Expected delivery ${formatEta(etaPreview)}`}</span>
+                        {!international && <span className="text-slate-400"> · {transitWindow(service).label} from today</span>}
                       </p>
                     </div>
+
+                    {international && <div className="mt-4 space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
+                      <p className="text-sm text-amber-900">International / non-US shipment record. US domestic rates and transit windows do not apply. Enter the carrier-confirmed charge; recording a shipment does not purchase postage or complete customs forms. Confirm service availability with the carrier.</p>
+                      <label htmlFor="international-price" className="block text-sm font-bold">Shipping charge (USD)</label>
+                      <input id="international-price" type="number" min="0" max="999999.99" step="0.01" value={internationalPrice} onChange={(e) => setInternationalPrice(e.target.value)} className="w-full rounded border p-2" />
+                      {errors.price && <p role="alert" className="text-sm text-red-700">{errors.price}</p>}
+                      <label htmlFor="international-eta" className="block text-sm font-bold">Confirmed delivery date (optional)</label>
+                      <input id="international-eta" type="date" value={internationalEta} onChange={(e) => setInternationalEta(e.target.value)} className="w-full rounded border p-2" />
+                    </div>}
 
                     <button
                       onClick={createLabel}
@@ -950,6 +1069,12 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center gap-3">
+              <label htmlFor="test-shipment-filter" className="text-sm font-bold text-slate-700">Shipment type</label>
+              <select id="test-shipment-filter" value={testFilter} onChange={(event) => setTestFilter(event.target.value)} className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm">
+                <option value="business">Business only</option><option value="test">TEST only</option><option value="all">All shipments</option>
+              </select>
+            </div>
             {/* service + sort */}
             <div className="flex flex-wrap items-center gap-3">
               <div className="relative">
@@ -986,6 +1111,14 @@ export default function AdminDashboardPage() {
               </p>
             </div>
 
+            {editSuccess && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{editSuccess}</p>}
+            {editingShipment && <ShipmentEditor key={editingShipment.tracking} shipment={editingShipment}
+              onCancel={() => setEditingShipment(null)} onSaved={(updated) => {
+                setEditingShipment(null);
+                setEditSuccess(`Shipment ${updated.tracking} updated. Changes are recorded in the activity log.`);
+                setCreated((current) => current?.tracking === updated.tracking ? updated : current);
+              }} />}
+
             {/* table */}
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
               {filtered.length === 0 ? (
@@ -1019,13 +1152,14 @@ export default function AdminDashboardPage() {
                             >
                               {s.tracking}
                             </Link>
+                            {s.isTest && <TestShipmentBadge />}
                           </td>
                           <td className="py-4 px-4 text-sm text-slate-700">{s.service}</td>
                           <td className="py-4 px-4 text-sm text-slate-500">{cityLine(s.from)}</td>
                           <td className="py-4 px-4 text-sm text-slate-700">{cityLine(s.to)}</td>
                           <td className="py-4 px-4 text-sm text-slate-500 whitespace-nowrap">{s.date}</td>
                           <td className="py-4 px-4 text-sm font-semibold text-green-800 whitespace-nowrap">
-                            {formatEta(s.eta ?? expectedDelivery(s.service, s.createdAt))}
+                            {(s.eta ? formatEta(s.eta) : "Pending")}
                           </td>
                           <td className="py-4 px-4 text-sm text-slate-500 whitespace-nowrap">{s.weightLbs.toFixed(1)} lbs</td>
                           <td className="py-4 px-4">
@@ -1048,6 +1182,9 @@ export default function AdminDashboardPage() {
                           <td className="py-4 px-4 text-sm font-bold text-slate-900 whitespace-nowrap">${s.price.toFixed(2)}</td>
                           <td className="py-4 px-4">
                             <div className="flex flex-col items-start gap-1.5">
+                              <button type="button" onClick={() => { setEditingShipment(s); setEditSuccess(""); }} className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-bold text-usps-blue">
+                                <Pencil className="h-3.5 w-3.5" /> Edit shipment
+                              </button>
                               <button
                                 onClick={() => manageShipment(s.tracking)}
                                 className={`inline-flex items-center gap-1.5 text-[11.5px] font-bold px-3 py-1.5 rounded-md border transition-colors whitespace-nowrap ${
@@ -1099,6 +1236,7 @@ export default function AdminDashboardPage() {
                           >
                             {s.tracking}
                           </Link>
+                          {s.isTest && <TestShipmentBadge />}
                           <span className="text-sm font-bold text-usps-darker whitespace-nowrap">${s.price.toFixed(2)}</span>
                         </div>
                         <p className="mt-1 text-[12.5px] text-slate-600">
@@ -1107,7 +1245,7 @@ export default function AdminDashboardPage() {
                         <p className="mt-0.5 text-[11.5px] text-slate-400">
                           {s.date} · {s.weightLbs.toFixed(1)} lbs · est.{" "}
                           <span className="font-semibold text-green-800">
-                            {formatEta(s.eta ?? expectedDelivery(s.service, s.createdAt))}
+                            {(s.eta ? formatEta(s.eta) : "Pending")}
                           </span>
                           {s.createdBy ? ` · ${s.createdBy}` : ""}
                         </p>
@@ -1125,6 +1263,9 @@ export default function AdminDashboardPage() {
                           )}
                         </div>
                         <div className="mt-3 flex flex-wrap gap-2">
+                          <button type="button" onClick={() => { setEditingShipment(s); setEditSuccess(""); }} className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-bold text-usps-blue">
+                            <Pencil className="h-3.5 w-3.5" /> Edit shipment
+                          </button>
                           <button
                             onClick={() => manageShipment(s.tracking)}
                             className={`inline-flex items-center gap-1.5 text-[11.5px] font-bold px-3 py-1.5 rounded-md border transition-colors ${
@@ -1159,18 +1300,18 @@ export default function AdminDashboardPage() {
 
             {/* recent activity */}
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 mb-4 flex items-center gap-2"><Clock className="h-4 w-4 text-usps-blue" /> Recent Activity</h3>
+              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 mb-4 flex items-center gap-2"><Clock className="h-4 w-4 text-usps-blue" /> Recent Shipments</h3>
               <div className="space-y-3">
-                {shipments.length === 0 && (
+                {filtered.length === 0 && (
                   <p className="text-sm text-slate-500">
-                    No activity yet. Shipments you create will appear here.
+                    No shipments match this view.
                   </p>
                 )}
-                {shipments.slice(0, 5).map((s) => (
+                {filtered.slice(0, 5).map((s) => (
                   <div key={s.tracking} className="flex items-center gap-3 text-sm">
                     <span className={`h-2 w-2 rounded-full shrink-0 ${s.status === "Delivered" ? "bg-green-500" : s.status === "Label Created" ? "bg-slate-400" : "bg-usps-blue"}`} />
                     <p className="text-slate-700 flex-1 truncate">
-                      <span className="font-bold font-mono text-xs">{s.tracking}</span> · {s.service} → {cityLine(s.to)}
+                      <span className="font-bold font-mono text-xs">{s.tracking}</span> {s.isTest && <TestShipmentBadge />} · {s.service} → {cityLine(s.to)}
                     </p>
                     <p className="text-slate-400 text-xs whitespace-nowrap">{s.date}</p>
                     <p className="font-bold text-usps-darker text-xs whitespace-nowrap">${s.price.toFixed(2)}</p>
@@ -1327,17 +1468,29 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
 
+                {holdReason === "CUSTOM" && (
+                  <div className="mb-4">
+                    <label htmlFor="custom-hold-reason" className="mb-1 block text-sm font-bold text-slate-700">Your custom hold reason *</label>
+                    <input id="custom-hold-reason" value={customHoldReason} maxLength={120}
+                      onChange={(e) => setCustomHoldReason(e.target.value)}
+                      placeholder="For example: Delivery appointment needs confirmation"
+                      className="w-full rounded-md border-2 border-slate-300 px-4 py-3 text-sm outline-none focus:border-usps-blue" />
+                    <p className="mt-1 text-xs text-slate-500">{customHoldReason.length}/120 characters · Visible to anyone with this tracking number.</p>
+                  </div>
+                )}
+
                 {/* preview of what the customer sees */}
                 {selectedReason && (
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 mb-4">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
                       Customer sees on tracking
                     </p>
-                    <p className="text-[13px] font-bold text-slate-900">{selectedReason.label}</p>
+                    <p className="text-[13px] font-bold text-slate-900">{holdReason === "CUSTOM" ? customHoldReason.trim() || "Your custom hold reason" : selectedReason.label}</p>
                     <p className="text-[12.5px] text-slate-600 mt-1 leading-relaxed">{selectedReason.description}</p>
                     <p className="text-[12px] text-slate-500 mt-2">
                       <span className="font-semibold">Next step shown:</span> {selectedReason.nextStep}
                     </p>
+                    {holdNotes.trim() && <p className="mt-3 whitespace-pre-wrap break-words rounded-md bg-amber-50 p-3 text-sm text-amber-900">{holdNotes.trim()}</p>}
                     <span
                       className={`inline-block mt-2 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
                         selectedReason.severity === "critical" ? "bg-red-600 text-white" : "bg-amber-500 text-white"
@@ -1351,27 +1504,31 @@ export default function AdminDashboardPage() {
                 {/* notes */}
                 <div className="mb-5">
                   <label htmlFor="hold-notes" className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Carrier Notes (optional)
+                    Message shown on tracking (optional)
                   </label>
                   <textarea
                     id="hold-notes"
                     value={holdNotes}
                     onChange={(e) => setHoldNotes(e.target.value)}
                     rows={3}
+                    maxLength={2000}
+                    aria-describedby="hold-message-help"
                     placeholder="Details shown to the customer under the reason…"
                     className="w-full border-2 border-slate-300 focus:border-usps-blue rounded-md px-4 py-3 text-sm outline-none transition-colors resize-y"
                   />
                 </div>
 
+                <p id="hold-message-help" className="mb-4 text-xs text-slate-500">{holdNotes.length}/2000 characters. Public customer message — do not include private information, passwords, or payment details.</p>
+
                 <button
                   onClick={submitHold}
-                  disabled={!holdTracking.trim()}
+                  disabled={placingHold || !holdTracking.trim() || (holdReason === "CUSTOM" && !customHoldReason.trim())}
                   className={`w-full disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold py-3.5 rounded-xl transition-colors flex items-center justify-center gap-2 ${
                     holdAction === "stop" ? "bg-usps-red hover:bg-usps-reddark" : "bg-amber-600 hover:bg-amber-700"
                   }`}
                 >
                   {holdAction === "stop" ? <Ban className="h-4 w-4" /> : <PauseCircle className="h-4 w-4" />}
-                  {holdAction === "stop" ? "Stop Tracking" : "Place Hold"}
+                  {placingHold ? "Saving…" : holdAction === "stop" ? "Stop Tracking" : "Place Hold"}
                 </button>
               </div>
 

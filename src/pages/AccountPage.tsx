@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { User, Package, Mail, Clock, MapPin, Settings, ArrowRight, LogOut, Truck, Check, ShieldAlert, ShieldCheck } from "lucide-react";
+import ChangePasswordForm from "../components/ChangePasswordForm";
 import PageHeader from "../components/PageHeader";
 import { useAuth } from "../context/AuthContext";
 
@@ -227,6 +228,8 @@ export default function AccountPage() {
                 </dl>
               )}
             </div>
+
+            <ChangePasswordForm />
 
             {/* Recent activity */}
             <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">

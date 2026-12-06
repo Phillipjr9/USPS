@@ -1,3 +1,4 @@
+import { COUNTRIES, countryOf, isInternational, type CountryCode } from "../../shared/address";
 import { useEffect, useSyncExternalStore } from "react";
 import { api, errorMessage, type ApiError } from "../lib/api";
 import { generateTrackingNumber } from "./tracking";
@@ -19,6 +20,8 @@ export type ShipmentStatus =
   | "Delivered";
 
 export interface ShipmentAddress {
+  /** Missing on legacy records means United States. */
+  country?: CountryCode;
   name: string;
   company: string;
   street: string;
@@ -38,6 +41,8 @@ export interface ShipmentScan {
 export interface ShipmentRecord {
   /** Human-formatted tracking number, e.g. "9400 5483 1381 3152 3762 23". */
   tracking: string;
+  isTest?: boolean;
+  revision?: number;
   service: string;
   from: ShipmentAddress;
   to: ShipmentAddress;
@@ -86,7 +91,7 @@ export function formatScanDate(iso: string): string {
 
 /** "New York, NY 10001" */
 export function cityLine(a: ShipmentAddress): string {
-  return `${a.city}, ${a.state.toUpperCase()} ${a.zip}`;
+  return `${a.city}${a.state ? `, ${a.country === "GB" ? a.state : a.state.toUpperCase()}` : ""} ${a.zip}${a.country ? `, ${COUNTRIES[countryOf(a)]}` : ""}`;
 }
 
 /* ---------------- scan scripts ---------------- */
@@ -226,9 +231,11 @@ export function findShipment(tracking: string): ShipmentRecord | undefined {
 }
 
 export interface NewShipmentInput {
+  eta?: number | null;
   service: string;
   /** Pre-generated number from the form; omitted means generate one now. */
   tracking?: string;
+  isTest?: boolean;
   from: ShipmentAddress;
   to: ShipmentAddress;
   weightLbs: number;
@@ -240,6 +247,7 @@ export interface NewShipmentInput {
 export async function createShipment(input: NewShipmentInput): Promise<ShipmentRecord> {
   const createdAt = Date.now();
   const record: ShipmentRecord = {
+    isTest: input.isTest === true,
     tracking: input.tracking?.trim() || generateTrackingNumber(input.service),
     service: input.service,
     from: input.from,
@@ -249,7 +257,7 @@ export async function createShipment(input: NewShipmentInput): Promise<ShipmentR
     status: "Label Created",
     createdAt,
     date: formatDate(createdAt),
-    eta: expectedDelivery(input.service, createdAt),
+    eta: input.eta !== undefined ? input.eta : isInternational(input.from, input.to) ? null : expectedDelivery(input.service, createdAt),
     scans: initialScans(createdAt),
     createdBy: input.createdBy,
   };
@@ -284,7 +292,7 @@ export async function advanceShipment(
   const scans = scansForStatus(current, next);
   const res = await api<{ shipment: ShipmentRecord }>(
     `/api/shipments/${encodeURIComponent(normalizeTracking(tracking))}`,
-    { method: "PATCH", body: JSON.stringify({ status: next, scans }) }
+    { method: "PATCH", body: JSON.stringify({ status: next, scans, expectedRevision: current.revision }) }
   );
 
   const saved = res.shipment;
@@ -300,4 +308,21 @@ export async function deleteShipment(tracking: string): Promise<void> {
   await api(`/api/shipments/${encodeURIComponent(key)}`, { method: "DELETE" });
   cache = cache.filter((s) => normalizeTracking(s.tracking) !== key);
   emit();
+}
+
+
+export interface ShipmentEditInput {
+  from: ShipmentAddress;
+  to: ShipmentAddress;
+  weightLbs: number;
+  eta: number | null;
+  expectedRevision: number;
+}
+export async function editShipment(tracking: string, input: ShipmentEditInput): Promise<ShipmentRecord> {
+  const res = await api<{ shipment: ShipmentRecord }>(`/api/shipments/${encodeURIComponent(normalizeTracking(tracking))}`, {
+    method: "PATCH", body: JSON.stringify({ action: "edit", ...input }),
+  });
+  cache = cache.map((shipment) => normalizeTracking(shipment.tracking) === normalizeTracking(tracking) ? res.shipment : shipment);
+  emit();
+  return res.shipment;
 }
